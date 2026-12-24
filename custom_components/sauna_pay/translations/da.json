@@ -1,0 +1,161 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Stripe-nøgler",
+        "description": "Indsæt nøglerne fra Stripe (Developers → API keys). Brug først testnøglerne (sk_test_ og pk_test_).",
+        "data": {
+          "stripe_secret_key": "Hemmelig nøgle (sk_ eller rk_)",
+          "stripe_publishable_key": "Offentlig nøgle (pk_)"
+        }
+      },
+      "units": {
+        "title": "Sauna og infrarød",
+        "description": "Prisen beregnes som effekt × tid × strømpris + tillæg. Vælg kontakten til hver varmekilde og angiv effekten i kW. Lad en varmekilde stå tom, hvis du ikke bruger den.",
+        "data": {
+          "price_entity": "Sensor med nuværende strømpris (kr/kWh inkl. afgifter)",
+          "price_area": "Indbygget elpris: prisområde (Energi Data Service, kun spotpris)",
+          "price_vat_percent": "Moms oven på sensor-/spotprisen (%)",
+          "price_addition_kwh": "Fast tillæg pr. kWh oven i sensorprisen (kr/kWh, valgfri)",
+          "fixed_price_kwh": "Fast strømpris i stedet (kr/kWh inkl. afgifter)",
+          "markup_percent": "Tillæg oven i strømprisen",
+          "sauna_entity": "Sauna: kontakt der tænder og slukker",
+          "sauna_power_kw": "Sauna: effekt",
+          "sauna_temperature_entity": "Sauna: temperatur (number eller input_number, valgfri)",
+          "sauna_energy_entity": "Sauna: forbrugssensor (kWh eller W, valgfri)",
+          "sauna_min_load_percent": "Sauna: forbrug ved laveste temperatur (% af fuld effekt)",
+          "infrared_entity": "Infrarød: kontakt der tænder og slukker",
+          "infrared_power_kw": "Infrarød: effekt",
+          "infrared_temperature_entity": "Infrarød: temperatur (number eller input_number, valgfri)",
+          "infrared_energy_entity": "Infrarød: forbrugssensor (kWh eller W, valgfri)",
+          "infrared_min_load_percent": "Infrarød: forbrug ved laveste temperatur (% af fuld effekt)",
+          "max_minutes": "Maks. tid pr. gang (minutter, højst 180)",
+          "public_url": "Adresse gæsterne bruger (https://...)",
+          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)"
+        },
+        "data_description": {
+          "price_entity": "Skal vise kr pr. kWh inkl. afgifter. Står sensoren i øre/kWh, regnes det om.",
+          "fixed_price_kwh": "Bruges kun, hvis der ikke er valgt en sensor, eller hvis sensoren er utilgængelig.",
+          "markup_percent": "25 = prisen er det, strømmen koster jer, plus 25 %.",
+          "sauna_min_load_percent": "100 = graderne ændrer ikke prisen. Lavere tal gør en lav temperatur billigere. Panelet Sauna Pay kan finde tallet ud fra målt forbrug (Match forbrug).",
+          "sauna_energy_entity": "Bruges til at gemme det målte forbrug for hver gang, så historikken kan matches mod prisen.",
+          "public_url": "Tom = Home Assistants eksterne adresse. Stripe kræver https, når I bruger rigtige kort.",
+          "webhook_secret": "Gør, at saunaen også starter, hvis gæsten lukker siden lige efter betaling. Webhook-adressen er /api/sauna_pay/webhook.",
+          "price_addition_kwh": "Til nettarif og afgifter, når sensoren kun viser spotprisen (fx Nord Pool). Tom eller 0, hvis sensoren allerede er inkl. alt (fx Energi Data Service).",
+          "price_area": "Henter spotprisen direkte fra Energinet uden ekstra integration. DK1 = Jylland og Fyn, DK2 = Sjælland. Bruges, hvis der ikke er valgt en sensor, eller sensoren er utilgængelig.",
+          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lad stå tom, hvis sensoren allerede er inkl. moms."
+        }
+      },
+      "reconfigure": {
+        "title": "Stripe-nøgler",
+        "description": "Skift nøglerne. Gæstelinket ændres ikke.",
+        "data": {
+          "stripe_secret_key": "Hemmelig nøgle (sk_ eller rk_)",
+          "stripe_publishable_key": "Offentlig nøgle (pk_)"
+        }
+      }
+    },
+    "error": {
+      "invalid_keys": "Nøglerne ser forkerte ud. Den hemmelige starter med sk_ eller rk_, den offentlige med pk_.",
+      "mode_mismatch": "Den ene nøgle er en testnøgle og den anden en rigtig nøgle.",
+      "invalid_auth": "Stripe afviste nøglen.",
+      "cannot_connect": "Kunne ikke nå Stripe.",
+      "no_unit": "Vælg mindst én kontakt (sauna eller infrarød).",
+      "invalid_url": "Adressen skal starte med http:// eller https://.",
+      "https_required": "Rigtige kort kræver en adresse med https://.",
+      "power_required": "Angiv effekten i kW for hver varmekilde, du har valgt en kontakt til.",
+      "no_price": "Vælg en sensor med strømprisen, eller skriv en fast pris pr. kWh."
+    },
+    "abort": {
+      "single_instance_allowed": "Sauna Pay er allerede sat op.",
+      "reconfigure_successful": "Nøglerne er opdateret."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sauna og infrarød",
+        "description": "Prisen beregnes som effekt × tid × strømpris + tillæg. Vælg kontakten til hver varmekilde og angiv effekten i kW. Lad en varmekilde stå tom, hvis du ikke bruger den.",
+        "data": {
+          "price_entity": "Sensor med nuværende strømpris (kr/kWh inkl. afgifter)",
+          "price_area": "Indbygget elpris: prisområde (Energi Data Service, kun spotpris)",
+          "price_vat_percent": "Moms oven på sensor-/spotprisen (%)",
+          "price_addition_kwh": "Fast tillæg pr. kWh oven i sensorprisen (kr/kWh, valgfri)",
+          "fixed_price_kwh": "Fast strømpris i stedet (kr/kWh inkl. afgifter)",
+          "markup_percent": "Tillæg oven i strømprisen",
+          "sauna_entity": "Sauna: kontakt der tænder og slukker",
+          "sauna_power_kw": "Sauna: effekt",
+          "sauna_temperature_entity": "Sauna: temperatur (number eller input_number, valgfri)",
+          "sauna_energy_entity": "Sauna: forbrugssensor (kWh eller W, valgfri)",
+          "sauna_min_load_percent": "Sauna: forbrug ved laveste temperatur (% af fuld effekt)",
+          "infrared_entity": "Infrarød: kontakt der tænder og slukker",
+          "infrared_power_kw": "Infrarød: effekt",
+          "infrared_temperature_entity": "Infrarød: temperatur (number eller input_number, valgfri)",
+          "infrared_energy_entity": "Infrarød: forbrugssensor (kWh eller W, valgfri)",
+          "infrared_min_load_percent": "Infrarød: forbrug ved laveste temperatur (% af fuld effekt)",
+          "max_minutes": "Maks. tid pr. gang (minutter, højst 180)",
+          "public_url": "Adresse gæsterne bruger (https://...)",
+          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)"
+        },
+        "data_description": {
+          "price_entity": "Skal vise kr pr. kWh inkl. afgifter. Står sensoren i øre/kWh, regnes det om.",
+          "fixed_price_kwh": "Bruges kun, hvis der ikke er valgt en sensor, eller hvis sensoren er utilgængelig.",
+          "markup_percent": "25 = prisen er det, strømmen koster jer, plus 25 %.",
+          "sauna_min_load_percent": "100 = graderne ændrer ikke prisen. Lavere tal gør en lav temperatur billigere. Panelet Sauna Pay kan finde tallet ud fra målt forbrug (Match forbrug).",
+          "sauna_energy_entity": "Bruges til at gemme det målte forbrug for hver gang, så historikken kan matches mod prisen.",
+          "public_url": "Tom = Home Assistants eksterne adresse. Stripe kræver https, når I bruger rigtige kort.",
+          "webhook_secret": "Gør, at saunaen også starter, hvis gæsten lukker siden lige efter betaling. Webhook-adressen er /api/sauna_pay/webhook.",
+          "price_addition_kwh": "Til nettarif og afgifter, når sensoren kun viser spotprisen (fx Nord Pool). Tom eller 0, hvis sensoren allerede er inkl. alt (fx Energi Data Service).",
+          "price_area": "Henter spotprisen direkte fra Energinet uden ekstra integration. DK1 = Jylland og Fyn, DK2 = Sjælland. Bruges, hvis der ikke er valgt en sensor, eller sensoren er utilgængelig.",
+          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lad stå tom, hvis sensoren allerede er inkl. moms."
+        }
+      }
+    },
+    "error": {
+      "no_unit": "Vælg mindst én kontakt (sauna eller infrarød).",
+      "invalid_url": "Adressen skal starte med http:// eller https://.",
+      "https_required": "Rigtige kort kræver en adresse med https://.",
+      "power_required": "Angiv effekten i kW for hver varmekilde, du har valgt en kontakt til.",
+      "no_price": "Vælg en sensor med strømprisen, eller skriv en fast pris pr. kWh."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unit_status": {
+        "name": "{unit}",
+        "state": {
+          "idle": "Ledig",
+          "reserving": "Betaler",
+          "running": "Kører"
+        }
+      },
+      "guest_link": {
+        "name": "Link til gæster"
+      },
+      "electricity_price": {
+        "name": "Strømpris brugt til prisen"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Sluk {unit}"
+      }
+    }
+  },
+  "services": {
+    "stop": {
+      "name": "Stop",
+      "description": "Stopper saunaen eller infrarød og trækker betaling for de brugte minutter.",
+      "fields": {
+        "unit": {
+          "name": "Enhed",
+          "description": "sauna eller infrared."
+        }
+      }
+    },
+    "show_link": {
+      "name": "Vis gæstelink",
+      "description": "Viser linket, gæsterne skal åbne, som en besked i Home Assistant."
+    }
+  }
+}

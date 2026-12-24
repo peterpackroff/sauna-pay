@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#000000">
+<title>Sauna</title>
+<style>
+  :root { --ink: #ffffff; --paper: #000000; --accent: #0570de; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 8px 0 20px; }
+  h2 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .small { font-size: 15px; }
+  .card { border: 2px solid var(--ink); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  button {
+    font: inherit; font-weight: 600; width: 100%; min-height: 56px; border-radius: 12px;
+    border: 2px solid var(--ink); background: var(--paper); color: var(--ink); cursor: pointer;
+    padding: 12px 16px; margin-top: 12px; touch-action: manipulation;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+  button:disabled { opacity: 1; cursor: not-allowed; border-style: dashed; }
+  .field { margin: 18px 0 6px; }
+  .field .row { font-weight: 600; }
+  input[type=range] { width: 100%; height: 44px; margin: 4px 0 8px; accent-color: var(--accent); }
+  .big { font-size: 56px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 8px 0; }
+  .error { border: 2px solid var(--ink); border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-weight: 600; }
+  .tag { font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; padding: 2px 12px; font-size: 15px; white-space: nowrap; }
+  .tag.free { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+  #payment { margin: 16px 0 4px; min-height: 120px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main id="app"><p>Henter ...</p></main>
+<noscript><p>Siden kræver JavaScript.</p></noscript>
+<script type="application/json" id="cfg">__CONFIG__</script>
+<script src="https://js.stripe.com/v3/"></script>
+<script>
+"use strict";
+(function () {
+  const cfg = JSON.parse(document.getElementById("cfg").textContent);
+  const app = document.getElementById("app");
+  const STORE = "sauna_pay_session";
+  let stripe = null;
+  let state = null;          // { currency, durations, units[] }
+  let session = null;        // public session from the server
+  let clientSecret = null;
+  let elements = null;
+  let timers = [];
+  let view = "home";
+  let chosen = { unit: null, minutes: null };
+  let skew = 0;              // server clock minus phone clock, in seconds
+
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of children.flat()) {
+      if (c == null || c === false) continue;
+      el.append(c.nodeType ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+
+  const money = (minor) => new Intl.NumberFormat("da-DK", {
+    style: "currency", currency: (state && state.currency || "dkk").toUpperCase(),
+    minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
+  }).format(minor / 100);
+  const pad = (n) => String(n).padStart(2, "0");
+  const clock = (s) => {
+    s = Math.max(0, Math.floor(s));
+    const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60);
+    return (hh ? hh + ":" + pad(mm) : mm) + ":" + pad(s % 60);
+  };
+  const dur = (m) => { const hh = Math.floor(m / 60), r = m % 60; return hh ? (r ? hh + " t " + r + " min" : hh + (hh === 1 ? " time" : " timer")) : r + " min"; };
+  const label = (id) => (state.units.find((u) => u.id === id) || { label: id }).label;
+  const nowServer = () => Date.now() / 1000 + skew;
+
+  function clearTimers() { timers.forEach(clearInterval); timers = []; }
+  function every(ms, fn) { timers.push(setInterval(fn, ms)); }
+
+  async function api(path, options) {
+    let res;
+    try {
+      res = await fetch(cfg.api + path, Object.assign({ headers: { "Content-Type": "application/json" } }, options));
+    } catch (e) {
+      throw new Error("Ingen forbindelse. Tjek dit internet og prøv igen.");
+    }
+    let body = {};
+    try { body = await res.json(); } catch (e) { /* not json */ }
+    if (!res.ok) {
+      const err = new Error(body.message || "Noget gik galt. Prøv igen.");
+      err.code = body.error;
+      throw err;
+    }
+    if (body.now) skew = body.now - Date.now() / 1000;
+    return body;
+  }
+  const post = (path, data) => api(path, { method: "POST", body: JSON.stringify(data || {}) });
+
+  function show(node) { app.replaceChildren(node); window.scrollTo(0, 0); }
+  function errorBox(msg) { return h("div", { class: "error", role: "alert" }, msg); }
+
+  // ------------------------------------------------------------------ home
+  async function home(message) {
+    clearTimers();
+    view = "home";
+    session = null; clientSecret = null; elements = null;
+    localStorage.removeItem(STORE);
+    const draw = () => {
+      show(h("div", {},
+        h("h1", {}, "Sauna og infrarød"),
+        message ? errorBox(message) : null,
+        state.units.map((u) => h("section", { class: "card" },
+          h("div", { class: "row" },
+            h("h2", {}, u.label),
+            h("span", { class: "tag" + (u.busy || !u.available ? "" : " free") }, !u.available ? "Ude af drift" : u.busy ? "Optaget" : "Ledig")),
+          h("p", { class: "small" }, "Du vælger selv tid" + (u.temperature ? " og temperatur" : "") + " og ser prisen, før du betaler."),
+          h("button", { class: "primary", disabled: u.busy || !u.available, onclick: () => pickDuration(u.id) },
+            !u.available ? "Ikke tilgængelig" : u.busy ? "Optaget" : "Start " + u.label.toLowerCase())
+        )),
+        h("p", { class: "small" }, "Du betaler kun for den tid, du bruger. Maks. 3 timer.")
+      ));
+    };
+    try { state = await api("/state"); } catch (e) { show(errorBox(e.message)); return; }
+    draw();
+    every(10000, async () => {
+      try { state = await api("/state"); if (view === "home") draw(); } catch (e) { /* keep showing */ }
+    });
+  }
+
+  // ------------------------------------------------------- minutes + degrees
+  function perMinute(u, temp) {
+    let load = 1;
+    if (u.temperature && temp != null && u.temperature.max > u.temperature.min) {
+      const share = (temp - u.temperature.min) / (u.temperature.max - u.temperature.min);
+      load = u.min_load + (1 - u.min_load) * share;
+    }
+    return u.full_per_minute_minor * load;
+  }
+  const total = (u, minutes, temp) => Math.ceil(Math.round(perMinute(u, temp) * minutes * 1e6) / 1e6);
+
+  function pickDuration(unit) {
+    clearTimers();
+    view = "duration";
+    const u = state.units.find((x) => x.id === unit);
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    chosen = {
+      unit,
+      minutes: clamp(60, u.min_minutes, u.max_minutes),
+      temperature: u.temperature ? u.temperature.current : null,
+    };
+    const minutesLabel = h("span"), tempLabel = h("span"), price = h("div", { class: "big" });
+    const minutes = h("input", { type: "range", min: u.min_minutes, max: u.max_minutes, step: u.step_minutes,
+      value: chosen.minutes, "aria-label": "Minutter" });
+    const temp = u.temperature ? h("input", { type: "range", min: u.temperature.min, max: u.temperature.max,
+      step: u.temperature.step, value: chosen.temperature, "aria-label": "Grader" }) : null;
+    const draw = () => {
+      chosen.minutes = Number(minutes.value);
+      if (temp) chosen.temperature = Number(temp.value);
+      minutesLabel.textContent = dur(chosen.minutes);
+      if (temp) tempLabel.textContent = chosen.temperature + " °C";
+      price.textContent = money(total(u, chosen.minutes, chosen.temperature));
+    };
+    minutes.addEventListener("input", draw);
+    if (temp) temp.addEventListener("input", draw);
+    show(h("div", {},
+      h("h1", {}, "Start " + u.label.toLowerCase()),
+      h("div", { class: "field" }, h("div", { class: "row" }, h("span", {}, "Tid"), minutesLabel), minutes),
+      temp ? h("div", { class: "field" }, h("div", { class: "row" }, h("span", {}, "Temperatur"), tempLabel), temp) : null,
+      h("div", { class: "card" },
+        h("p", { class: "small" }, "Pris for hele tiden"), price,
+        h("p", { class: "small" }, "Beløbet reserveres på dit kort, før du går i gang. Når du trykker SLUK, trækkes kun den tid, du har brugt. Resten frigives på dit kort.")),
+      h("button", { class: "primary", id: "go", onclick: createSession }, "Fortsæt til betaling"),
+      h("button", { onclick: () => home() }, "Tilbage")
+    ));
+    draw();
+  }
+
+  async function createSession() {
+    const btn = document.getElementById("go");
+    btn.disabled = true; btn.textContent = "Et øjeblik ...";
+    try {
+      const res = await post("/sessions", { unit: chosen.unit, max_minutes: chosen.minutes, temperature: chosen.temperature });
+      clientSecret = res.client_secret;
+      delete res.client_secret;
+      session = res;
+      localStorage.setItem(STORE, session.id);
+      pay();
+    } catch (e) {
+      home(e.message);
+    }
+  }
+
+  // ------------------------------------------------------------------- pay
+  function pay(message) {
+    clearTimers();
+    view = "pay";
+    if (!stripe) stripe = Stripe(cfg.publishableKey, { locale: "da" });
+    const u = label(session.unit);
+    const box = h("div", { id: "payment" });
+    const go = h("button", { class: "primary", id: "reserve", onclick: reserve }, "Reserver " + money(session.hold_minor) + " og start");
+    show(h("div", {},
+      h("h1", {}, "Betaling"),
+      h("p", {}, u + " · op til " + dur(session.max_minutes) + (session.temperature != null ? " · " + session.temperature + " °C" : "")),
+      h("p", { class: "small" }, "Der trækkes ingen penge nu. " + money(session.hold_minor) + " reserveres, og når du trykker SLUK, betaler du kun for den tid, du har brugt."),
+      message ? errorBox(message) : null,
+      box, go,
+      h("button", { onclick: cancel }, "Annuller")
+    ));
+    elements = stripe.elements({
+      clientSecret, locale: "da",
+      appearance: { theme: "night", variables: { colorPrimary: "#0570de", colorText: "#ffffff", colorBackground: "#000000", borderRadius: "10px" } },
+    });
+    elements.create("payment").mount(box);
+  }
+
+  async function reserve() {
+    const btn = document.getElementById("reserve");
+    btn.disabled = true; btn.textContent = "Reserverer ...";
+    const returnUrl = location.origin + location.pathname + "?session=" + encodeURIComponent(session.id);
+    const { error, paymentIntent } = await stripe.confirmPayment({
+      elements, confirmParams: { return_url: returnUrl }, redirect: "if_required",
+    });
+    if (error) {
+      btn.disabled = false; btn.textContent = "Reserver " + money(session.hold_minor) + " og start";
+      const box = document.querySelector(".error"); if (box) box.remove();
+      btn.parentNode.insertBefore(errorBox(error.message || "Betalingen mislykkedes."), document.getElementById("payment"));
+      return;
+    }
+    if (paymentIntent && paymentIntent.status === "requires_capture") await start();
+    else pay("Betalingen blev ikke gennemført. Prøv igen.");
+  }
+
+  async function cancel() {
+    try { if (session) await post("/sessions/" + session.id + "/cancel"); } catch (e) { /* timed out anyway */ }
+    home();
+  }
+
+  async function start() {
+    show(h("div", {}, h("h1", {}, "Tænder ..."), h("p", {}, "Et øjeblik.")));
+    try {
+      session = await post("/sessions/" + session.id + "/confirm");
+      localStorage.setItem(STORE, session.id);
+      running();
+    } catch (e) {
+      if (e.code === "payment_not_ready") { pay(e.message); return; }
+      done({ failed: e.message });
+    }
+  }
+
+  // --------------------------------------------------------------- running
+  function running() {
+    clearTimers();
+    view = "running";
+    const u = label(session.unit);
+    const el = {
+      used: h("div", { class: "big" }),
+      cost: h("strong"),
+      left: h("strong"),
+    };
+    const stop = h("button", { class: "primary", onclick: stopNow }, "SLUK " + u.toLowerCase());
+    show(h("div", {},
+      h("h1", {}, u + " kører"),
+      h("div", { class: "card" },
+        h("p", { class: "small" }, "Tid brugt" + (session.temperature != null ? " · " + session.temperature + " °C" : "")), el.used,
+        h("p", {}, "Pris indtil nu: ", el.cost),
+        h("p", { class: "small" }, "Slukker automatisk om ", el.left)),
+      stop,
+      h("p", { class: "small" }, "Når du trykker SLUK, trækkes kun de brugte minutter. Resten af de " + money(session.hold_minor) + " frigives på dit kort.")
+    ));
+    const draw = () => {
+      const elapsed = Math.max(0, nowServer() - session.started_at);
+      const minutes = Math.min(session.max_minutes, Math.max(1, Math.ceil(elapsed / 60)));
+      el.used.textContent = clock(elapsed);
+      el.cost.textContent = money(Math.min(session.hold_minor, Math.floor(minutes * session.price_minor + 0.5)));
+      el.left.textContent = clock(session.ends_at - nowServer());
+    };
+    draw();
+    every(1000, draw);
+    every(5000, async () => {
+      try {
+        const s = await api("/sessions/" + session.id);
+        if (s.status !== "active") { session = s; done({}); }
+      } catch (e) { /* offline: keep counting locally */ }
+    });
+  }
+
+  async function stopNow() {
+    clearTimers();
+    show(h("div", {}, h("h1", {}, "Slukker ..."), h("p", {}, "Et øjeblik.")));
+    try {
+      session = await post("/sessions/" + session.id + "/stop");
+      done({});
+    } catch (e) {
+      running();
+      app.prepend(errorBox(e.message));
+    }
+  }
+
+  // ------------------------------------------------------------------ done
+  async function done(extra) {
+    clearTimers();
+    view = "done";
+    localStorage.removeItem(STORE);
+    if (extra.failed) {
+      show(h("div", {}, h("h1", {}, "Det lykkedes ikke"), errorBox(extra.failed),
+        h("p", {}, "Hvis der er reserveret penge på dit kort, frigives de automatisk."),
+        h("button", { onclick: () => home() }, "Tilbage")));
+      return;
+    }
+    const u = label(session.unit);
+    let body;
+    if (session.status === "cancelled") {
+      body = [h("h1", {}, "Intet trukket"), h("p", {}, "Reservationen er frigivet, og der er ikke trukket penge fra dit kort.")];
+    } else {
+      const left = session.hold_minor - session.amount_minor;
+      const why = { max_time: "Maks. tid blev nået, så " + u.toLowerCase() + " slukkede.", device_off: u + " blev slukket, så vi stoppede tiden." }[session.stop_reason];
+      body = [
+        h("h1", {}, "Tak for denne gang"),
+        why ? h("p", {}, why) : null,
+        h("div", { class: "card" },
+          h("p", {}, u + " · " + session.minutes_used + " min"),
+          h("div", { class: "big" }, money(session.amount_minor)),
+          h("p", { class: "small" }, session.settled ? "Trukket fra dit kort." : "Beløbet trækkes om et øjeblik."),
+          left > 0 ? h("p", { class: "small" }, "De resterende " + money(left) + " frigives på dit kort.") : null),
+      ];
+    }
+    show(h("div", {}, body, h("button", { class: "primary", onclick: () => home() }, "Færdig")));
+  }
+
+  // ----------------------------------------------------------------- start
+  async function resume() {
+    const fromUrl = new URLSearchParams(location.search).get("session");
+    const id = fromUrl || localStorage.getItem(STORE);
+    if (fromUrl) history.replaceState(null, "", location.pathname);
+    if (!id) return home();
+    try {
+      state = await api("/state");
+      session = await api("/sessions/" + encodeURIComponent(id));
+    } catch (e) { return home(); }
+    if (session.status === "active") return running();
+    if (session.status === "pending") {
+      if (fromUrl) return start();   // back from the bank's extra check
+      try { await post("/sessions/" + session.id + "/cancel"); } catch (e) { /* timed out anyway */ }
+      return home();                 // abandoned before paying
+    }
+    if (fromUrl || !session.settled) return done({});
+    return home();
+  }
+
+  resume();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Stripe keys",
+        "description": "Paste the keys from Stripe (Developers → API keys). Start with the test keys (sk_test_ and pk_test_).",
+        "data": {
+          "stripe_secret_key": "Secret key (sk_ or rk_)",
+          "stripe_publishable_key": "Publishable key (pk_)"
+        }
+      },
+      "units": {
+        "title": "Sauna and infrared",
+        "description": "The price is power × time × electricity price + markup. Pick the switch for each heater and enter its power in kW. Leave a heater empty if you do not use it.",
+        "data": {
+          "price_entity": "Sensor with the current electricity price (kr/kWh incl. taxes)",
+          "price_area": "Built-in electricity price: price area (Energi Data Service, spot price only)",
+          "price_vat_percent": "VAT on top of the sensor/spot price (%)",
+          "price_addition_kwh": "Fixed addition per kWh on top of the sensor price (kr/kWh, optional)",
+          "fixed_price_kwh": "Fixed electricity price instead (kr/kWh incl. taxes)",
+          "markup_percent": "Markup on the electricity price",
+          "sauna_entity": "Sauna: switch that turns it on and off",
+          "sauna_power_kw": "Sauna: power",
+          "sauna_temperature_entity": "Sauna: temperature (number or input_number, optional)",
+          "sauna_energy_entity": "Sauna: consumption sensor (kWh or W, optional)",
+          "sauna_min_load_percent": "Sauna: consumption at the lowest temperature (% of full power)",
+          "infrared_entity": "Infrared: switch that turns it on and off",
+          "infrared_power_kw": "Infrared: power",
+          "infrared_temperature_entity": "Infrared: temperature (number or input_number, optional)",
+          "infrared_energy_entity": "Infrared: consumption sensor (kWh or W, optional)",
+          "infrared_min_load_percent": "Infrared: consumption at the lowest temperature (% of full power)",
+          "max_minutes": "Maximum time per use (minutes, at most 180)",
+          "public_url": "Address guests use (https://...)",
+          "webhook_secret": "Stripe webhook secret (optional)"
+        },
+        "data_description": {
+          "price_entity": "Must show kr per kWh including taxes. A sensor in øre/kWh is converted.",
+          "fixed_price_kwh": "Only used when no sensor is picked or the sensor is unavailable.",
+          "markup_percent": "25 = the price is what the electricity costs you, plus 25 %.",
+          "sauna_min_load_percent": "100 = degrees do not change the price. A lower number makes a low temperature cheaper. The Sauna Pay panel can find the number from measured consumption (Match consumption).",
+          "sauna_energy_entity": "Used to store the measured consumption of every session so the history can be matched against the price.",
+          "public_url": "Empty = Home Assistant external address. Stripe needs https for real cards.",
+          "webhook_secret": "Makes the sauna start even if the guest closes the page right after paying. The webhook address is /api/sauna_pay/webhook.",
+          "price_addition_kwh": "For grid tariff and taxes when the sensor only shows the spot price (e.g. Nord Pool). Empty or 0 if the sensor already includes everything (e.g. Energi Data Service).",
+          "price_area": "Fetches the spot price straight from Energinet, no extra integration. DK1 = Jutland and Funen, DK2 = Zealand. Used when no sensor is picked or the sensor is unavailable.",
+          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Leave empty if the sensor already includes VAT."
+        }
+      },
+      "reconfigure": {
+        "title": "Stripe keys",
+        "description": "Change the keys. The guest link stays the same.",
+        "data": {
+          "stripe_secret_key": "Secret key (sk_ or rk_)",
+          "stripe_publishable_key": "Publishable key (pk_)"
+        }
+      }
+    },
+    "error": {
+      "invalid_keys": "The keys look wrong. The secret key starts with sk_ or rk_, the publishable key with pk_.",
+      "mode_mismatch": "One key is a test key and the other a live key.",
+      "invalid_auth": "Stripe rejected the key.",
+      "cannot_connect": "Could not reach Stripe.",
+      "no_unit": "Pick at least one switch (sauna or infrared).",
+      "invalid_url": "The address must start with http:// or https://.",
+      "https_required": "Real cards need an address that starts with https://.",
+      "power_required": "Enter the power in kW for every heater you picked a switch for.",
+      "no_price": "Pick a sensor with the electricity price, or enter a fixed price per kWh."
+    },
+    "abort": {
+      "single_instance_allowed": "Sauna Pay is already set up.",
+      "reconfigure_successful": "The keys were updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sauna and infrared",
+        "description": "The price is power × time × electricity price + markup. Pick the switch for each heater and enter its power in kW. Leave a heater empty if you do not use it.",
+        "data": {
+          "price_entity": "Sensor with the current electricity price (kr/kWh incl. taxes)",
+          "price_area": "Built-in electricity price: price area (Energi Data Service, spot price only)",
+          "price_vat_percent": "VAT on top of the sensor/spot price (%)",
+          "price_addition_kwh": "Fixed addition per kWh on top of the sensor price (kr/kWh, optional)",
+          "fixed_price_kwh": "Fixed electricity price instead (kr/kWh incl. taxes)",
+          "markup_percent": "Markup on the electricity price",
+          "sauna_entity": "Sauna: switch that turns it on and off",
+          "sauna_power_kw": "Sauna: power",
+          "sauna_temperature_entity": "Sauna: temperature (number or input_number, optional)",
+          "sauna_energy_entity": "Sauna: consumption sensor (kWh or W, optional)",
+          "sauna_min_load_percent": "Sauna: consumption at the lowest temperature (% of full power)",
+          "infrared_entity": "Infrared: switch that turns it on and off",
+          "infrared_power_kw": "Infrared: power",
+          "infrared_temperature_entity": "Infrared: temperature (number or input_number, optional)",
+          "infrared_energy_entity": "Infrared: consumption sensor (kWh or W, optional)",
+          "infrared_min_load_percent": "Infrared: consumption at the lowest temperature (% of full power)",
+          "max_minutes": "Maximum time per use (minutes, at most 180)",
+          "public_url": "Address guests use (https://...)",
+          "webhook_secret": "Stripe webhook secret (optional)"
+        },
+        "data_description": {
+          "price_entity": "Must show kr per kWh including taxes. A sensor in øre/kWh is converted.",
+          "fixed_price_kwh": "Only used when no sensor is picked or the sensor is unavailable.",
+          "markup_percent": "25 = the price is what the electricity costs you, plus 25 %.",
+          "sauna_min_load_percent": "100 = degrees do not change the price. A lower number makes a low temperature cheaper. The Sauna Pay panel can find the number from measured consumption (Match consumption).",
+          "sauna_energy_entity": "Used to store the measured consumption of every session so the history can be matched against the price.",
+          "public_url": "Empty = Home Assistant external address. Stripe needs https for real cards.",
+          "webhook_secret": "Makes the sauna start even if the guest closes the page right after paying. The webhook address is /api/sauna_pay/webhook.",
+          "price_addition_kwh": "For grid tariff and taxes when the sensor only shows the spot price (e.g. Nord Pool). Empty or 0 if the sensor already includes everything (e.g. Energi Data Service).",
+          "price_area": "Fetches the spot price straight from Energinet, no extra integration. DK1 = Jutland and Funen, DK2 = Zealand. Used when no sensor is picked or the sensor is unavailable.",
+          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Leave empty if the sensor already includes VAT."
+        }
+      }
+    },
+    "error": {
+      "no_unit": "Pick at least one switch (sauna or infrared).",
+      "invalid_url": "The address must start with http:// or https://.",
+      "https_required": "Real cards need an address that starts with https://.",
+      "power_required": "Enter the power in kW for every heater you picked a switch for.",
+      "no_price": "Pick a sensor with the electricity price, or enter a fixed price per kWh."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unit_status": {
+        "name": "{unit}",
+        "state": {
+          "idle": "Free",
+          "reserving": "Paying",
+          "running": "Running"
+        }
+      },
+      "guest_link": {
+        "name": "Guest link"
+      },
+      "electricity_price": {
+        "name": "Electricity price used"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Turn off {unit}"
+      }
+    }
+  },
+  "services": {
+    "stop": {
+      "name": "Stop",
+      "description": "Stops the sauna or infrared and charges for the minutes used.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "sauna or infrared."
+        }
+      }
+    },
+    "show_link": {
+      "name": "Show guest link",
+      "description": "Shows the link guests should open as a notification in Home Assistant."
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "domain": "sauna_pay",
+  "name": "Sauna Pay",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["http", "persistent_notification", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/Vandmollevej/sauna-pay",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Vandmollevej/sauna-pay/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

@@ -1,0 +1,10 @@
+stop:
+  fields:
+    unit:
+      required: true
+      selector:
+        select:
+          options:
+            - sauna
+            - infrared
+show_link:
