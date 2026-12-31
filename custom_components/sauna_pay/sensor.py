@@ -87,17 +87,36 @@ class UnitStatusSensor(SensorEntity):
 
 
 class GuestLinkSensor(SensorEntity):
-    """The address to share with guests (also shown as a QR code if you add one)."""
+    """The address to share with guests (also shown as a QR code if you add one).
+
+    Switched off until the owner switches it on: a sensor can be read by every login
+    and is kept in the history, and the link holds the key to the guest page.
+    """
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "guest_link"
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_guest_link"
-        self._attr_native_value = guest_url(hass, entry)
         self._attr_device_info = device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh)
+        )
+
+    @callback
+    def _refresh(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> str:
+        # read every time: the owner can make a new link without a reload
+        return guest_url(self.hass, self._entry)
 
 
 class PriceSensor(SensorEntity):

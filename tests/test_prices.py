@@ -41,6 +41,12 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(prices.price_at(slots, START + 2700))
         self.assertIsNone(prices.price_at([], START))
 
+    def test_an_empty_or_odd_answer_gives_no_prices_and_no_error(self):
+        for answer in (None, {}, "records", 5, [None, "x", 5, []]):
+            self.assertEqual(prices.parse_records(answer), [])
+        odd = [{"TimeUTC": "2026-12-22T23:00:00", "DayAheadPriceDKK": "nan"}, RECORDS[0]]
+        self.assertEqual(len(prices.parse_records(odd)), 1)
+
 
 class RefreshTests(unittest.TestCase):
     def make(self, now):

@@ -176,4 +176,7 @@ def verify_webhook_signature(
     expected = hmac.new(
         secret.encode(), f"{timestamp}.".encode() + payload, hashlib.sha256
     ).hexdigest()
-    return any(hmac.compare_digest(expected, sig) for sig in signatures)
+    return any(
+        hmac.compare_digest(expected.encode(), sig.encode("utf-8", "replace"))
+        for sig in signatures
+    )

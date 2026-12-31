@@ -26,21 +26,24 @@ from custom_components.sauna_pay.const import (
     STATUS_PENDING,
 )
 from custom_components.sauna_pay.manager import SessionError, SessionManager, UnitConfig
+from custom_components.sauna_pay.stripe_api import StripeError
 from homeassistant import bootstrap, loader
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 
 RELAY = "switch.sauna_relay"
+INFRARED = "switch.infrared_relay"
 
 
 class Relay:
-    """A stand-in for the relay behind the heater."""
+    """A stand-in for the relays behind the heaters (the sauna's, unless another is named)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
-        self.reachable = True
+        self.out_of_reach: set[str] = set()
         self.obeys = True
         self.hold: asyncio.Event | None = None  # set to make "on" answer late
         self.calls: list[str] = []
+        self.log: list[tuple[str, str]] = []  # (service, entity) in the order they came
         hass.states.async_set(RELAY, "off")
         hass.services.async_register("homeassistant", "turn_on", self.handle)
         hass.services.async_register("homeassistant", "turn_off", self.handle)
@@ -49,33 +52,44 @@ class Relay:
     def state(self) -> str:
         return self.hass.states.get(RELAY).state
 
-    def lose(self) -> None:
-        self.reachable = False
-        self.hass.states.async_set(RELAY, "unavailable")
+    def add(self, entity_id: str) -> None:
+        self.hass.states.async_set(entity_id, "off")
 
-    def back(self, state: str) -> None:
-        self.reachable = True
-        self.hass.states.async_set(RELAY, state)
+    def lose(self, entity_id: str = RELAY) -> None:
+        self.out_of_reach.add(entity_id)
+        self.hass.states.async_set(entity_id, "unavailable")
+
+    def back(self, state: str, entity_id: str = RELAY) -> None:
+        self.out_of_reach.discard(entity_id)
+        self.hass.states.async_set(entity_id, state)
 
     async def handle(self, call) -> None:
+        entity_id = call.data["entity_id"]
         self.calls.append(call.service)
-        if not self.reachable:
+        self.log.append((call.service, entity_id))
+        if entity_id in self.out_of_reach:
             return  # Home Assistant skips an unreachable entity without any error
         if self.obeys:
-            self.hass.states.async_set(RELAY, "on" if call.service == "turn_on" else "off")
+            self.hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
         if call.service == "turn_on" and self.hold is not None:
             await self.hold.wait()
 
 
 class Stripe:
-    """A stand-in for Stripe: every card is accepted."""
+    """A stand-in for Stripe: every card is accepted, unless the test says otherwise."""
 
     def __init__(self) -> None:
         self.intents: dict[str, dict] = {}
         self.captured: dict[str, int] = {}
         self.released: list[str] = []
+        self.keys: list[str] = []  # the keys of the capture and cancel calls, in order
+        self.errors: list[Exception] = []  # the next capture or cancel calls fail with these
+        self.hold: asyncio.Event | None = None  # set to make capture and cancel answer late
+        self.down = False  # Stripe cannot be reached for new reservations and look-ups
 
     async def create_intent(self, *, amount, currency, description, metadata, idempotency_key):
+        if self.down:
+            raise StripeError("Could not reach Stripe")
         intent_id = f"pi_{len(self.intents) + 1}"
         self.intents[intent_id] = {
             "id": intent_id,
@@ -86,13 +100,24 @@ class Stripe:
         return self.intents[intent_id]
 
     async def get_intent(self, intent_id):
+        if self.down:
+            raise StripeError("Could not reach Stripe")
         return self.intents[intent_id]
 
+    async def _answer(self, idempotency_key) -> None:
+        self.keys.append(idempotency_key)
+        if self.hold is not None:
+            await self.hold.wait()
+        if self.errors:
+            raise self.errors.pop(0)
+
     async def capture(self, intent_id, amount, idempotency_key):
+        await self._answer(idempotency_key)
         self.captured[intent_id] = amount
         self.intents[intent_id]["status"] = "succeeded"
 
     async def cancel(self, intent_id, idempotency_key):
+        await self._answer(idempotency_key)
         self.released.append(intent_id)
         self.intents[intent_id]["status"] = "canceled"
 
@@ -137,33 +162,54 @@ class HaCase(unittest.IsolatedAsyncioTestCase):
         self.relay = Relay(self.hass)
         self.stripe = Stripe()
         self.clock = {"now": 1_800_000_000.0}
-        self.manager = SessionManager(
-            self.hass,
-            self.stripe,
-            {"sauna": UnitConfig("sauna", RELAY, 6.0)},
-            currency="dkk",
-            max_minutes=180,
-            price_entity=None,
-            fixed_price=3.0,
-            markup_percent=25,
-            now=lambda: self.clock["now"],
-        )
+        self.units = {"sauna": UnitConfig("sauna", RELAY, 6.0)}
+        self.settings: dict = {}
+        self.manager = self.make_manager()
         await self.manager.async_setup()
 
     async def asyncTearDown(self):
         await self.manager.async_unload()
-        await self.hass.async_stop()
+        if self.hass.state is not CoreState.stopped:  # a test may have shut it down itself
+            await self.hass.async_stop()
         self.temp.cleanup()
+
+    def make_manager(self) -> SessionManager:
+        """A manager with this test's heaters and settings (6 kW at 3 kr/kWh plus 25 %)."""
+        settings = {
+            "currency": "dkk",
+            "max_minutes": 180,
+            "price_entity": None,
+            "fixed_price": 3.0,
+            "markup_percent": 25,
+            **self.settings,
+        }
+        return SessionManager(
+            self.hass, self.stripe, self.units, now=lambda: self.clock["now"], **settings
+        )
+
+    async def restart(self, away: float = 0.0) -> None:
+        """What a restart of Home Assistant does: a new manager reads the saved sessions."""
+        await self.manager.async_unload()
+        await self.hass.async_block_till_done()
+        self.clock["now"] += away
+        self.manager = self.make_manager()
+        await self.manager.async_setup()  # reads the saved sessions and runs the safety net
+        await self.settled()
+
+    async def settled(self) -> None:
+        """Wait for what the manager does on its own in the background (asking Stripe)."""
+        while self.manager._tasks:
+            await asyncio.gather(*list(self.manager._tasks), return_exceptions=True)
 
     def _note(self, hass, message, title=None, notification_id=None):
         self.notes[notification_id] = message
 
-    async def reserve(self):
-        session, _secret = await self.manager.async_create("sauna", 30)
+    async def reserve(self, unit: str = "sauna", **more):
+        session, _secret = await self.manager.async_create(unit, 30, **more)
         return session
 
-    async def running(self):
-        session = await self.reserve()
+    async def running(self, unit: str = "sauna"):
+        session = await self.reserve(unit)
         await self.manager.async_confirm(session.id)
         return session
 
@@ -304,21 +350,7 @@ class ManagerTests(HaCase):
         start.cancel()
         with suppress(asyncio.CancelledError):
             await start
-        await self.manager.async_unload()
-        await self.hass.async_block_till_done()
-
-        self.manager = SessionManager(
-            self.hass,
-            self.stripe,
-            {"sauna": UnitConfig("sauna", RELAY, 6.0)},
-            currency="dkk",
-            max_minutes=180,
-            price_entity=None,
-            fixed_price=3.0,
-            markup_percent=25,
-            now=lambda: self.clock["now"],
-        )
-        await self.manager.async_setup()  # reads the saved sessions and runs the safety net
+        await self.restart()
         again = self.manager.get(session.id)
         self.assertEqual(self.relay.state, "off")
         self.assertEqual(again.status, STATUS_CANCELLED)
@@ -366,10 +398,19 @@ class ManagerTests(HaCase):
             await http._finish(self.hass, self.manager.async_confirm("no-such-session"))
 
 
-class EntryTests(HaCase):
-    """The whole integration, set up through its own screens."""
+class EntryCase(HaCase):
+    """The whole integration, set up through its own screens (no tests of its own)."""
 
-    async def add_entry(self):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # the integration brings its own manager: the bare one must not write the same file
+        await self.manager.async_unload()
+        # every manager the integration builds talks to the stand-in, never to Stripe
+        patcher = patch("custom_components.sauna_pay.StripeClient", lambda *args: self.stripe)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def add_entry(self, **more):
         flows = self.hass.config_entries.flow
         accepted = AsyncMock(return_value=None)  # Stripe is not asked about the test keys
         with patch("custom_components.sauna_pay.config_flow._check_keys", accepted):
@@ -389,12 +430,22 @@ class EntryTests(HaCase):
                 "sauna_min_load_percent": 100,
                 "infrared_min_load_percent": 100,
                 "max_minutes": 180,
+                **more,
             },
         )
         self.assertEqual(flow["type"], "create_entry")
         await self.hass.async_block_till_done()
         return flow["result"]
 
+    async def start(self, entry):
+        """A guest has paid and the heater is on."""
+        manager = entry.runtime_data.manager
+        session, _secret = await manager.async_create("sauna", 30)
+        await manager.async_confirm(session.id)
+        return session
+
+
+class EntryTests(EntryCase):
     async def test_a_script_from_an_older_setup_takes_the_heater_out_of_use(self):
         entry = await self.add_entry()
         self.assertEqual(list(entry.runtime_data.manager.units), ["sauna"])

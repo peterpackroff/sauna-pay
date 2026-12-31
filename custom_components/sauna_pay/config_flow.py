@@ -8,15 +8,18 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_ACCESS_KEY,
     CONF_FIXED_PRICE,
     CONF_INFRARED_ENERGY_ENTITY,
     CONF_INFRARED_ENTITY,
+    CONF_INFRARED_MAX_TEMP,
     CONF_INFRARED_MIN_LOAD,
     CONF_INFRARED_POWER,
     CONF_INFRARED_TEMP_ENTITY,
@@ -30,10 +33,14 @@ from .const import (
     CONF_PUBLISHABLE_KEY,
     CONF_SAUNA_ENERGY_ENTITY,
     CONF_SAUNA_ENTITY,
+    CONF_SAUNA_MAX_TEMP,
     CONF_SAUNA_MIN_LOAD,
     CONF_SAUNA_POWER,
     CONF_SAUNA_TEMP_ENTITY,
     CONF_SECRET_KEY,
+    CONF_SENSOR_PRICE_FINAL,
+    CONF_STOP_ON_SHUTDOWN,
+    CONF_STRIPE_API,
     CONF_WEBHOOK_SECRET,
     DEFAULT_MARKUP,
     DEFAULT_MAX_MINUTES,
@@ -43,6 +50,11 @@ from .const import (
     MIN_MAX_MINUTES,
     OFF_MEANS_STOPPED,
     PRICE_AREAS,
+    STATUS_ACTIVE,
+    STATUS_PENDING,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    STRIPE_API,
     UNIT_ENTITY_KEYS,
     UNIT_POWER_KEYS,
     UNITS,
@@ -52,6 +64,7 @@ from .stripe_api import StripeClient, StripeError
 ENTITY_DOMAINS = list(OFF_MEANS_STOPPED)
 UNIT_FIELDS = (
     CONF_PRICE_ENTITY,
+    CONF_SENSOR_PRICE_FINAL,
     CONF_PRICE_AREA,
     CONF_PRICE_VAT,
     CONF_PRICE_ADDITION,
@@ -60,14 +73,17 @@ UNIT_FIELDS = (
     CONF_SAUNA_ENTITY,
     CONF_SAUNA_POWER,
     CONF_SAUNA_TEMP_ENTITY,
+    CONF_SAUNA_MAX_TEMP,
     CONF_SAUNA_ENERGY_ENTITY,
     CONF_SAUNA_MIN_LOAD,
     CONF_INFRARED_ENTITY,
     CONF_INFRARED_POWER,
     CONF_INFRARED_TEMP_ENTITY,
+    CONF_INFRARED_MAX_TEMP,
     CONF_INFRARED_ENERGY_ENTITY,
     CONF_INFRARED_MIN_LOAD,
     CONF_MAX_MINUTES,
+    CONF_STOP_ON_SHUTDOWN,
     CONF_PUBLIC_URL,
     CONF_WEBHOOK_SECRET,
 )
@@ -108,6 +124,7 @@ KEYS_SCHEMA = vol.Schema(
 UNITS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_PRICE_ENTITY): _entity(["sensor", "input_number"]),
+        vol.Optional(CONF_SENSOR_PRICE_FINAL, default=False): selector.BooleanSelector(),
         vol.Optional(CONF_PRICE_AREA): selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=list(PRICE_AREAS), mode=selector.SelectSelectorMode.DROPDOWN
@@ -120,16 +137,19 @@ UNITS_SCHEMA = vol.Schema(
         vol.Optional(CONF_SAUNA_ENTITY): _entity(ENTITY_DOMAINS),
         vol.Optional(CONF_SAUNA_POWER): _number(0.1, 50, 0.1, "kW"),
         vol.Optional(CONF_SAUNA_TEMP_ENTITY): _entity(["number", "input_number"]),
+        vol.Optional(CONF_SAUNA_MAX_TEMP): _number(1, 150, 1, "°C"),
         vol.Optional(CONF_SAUNA_ENERGY_ENTITY): _entity(["sensor"]),
         vol.Required(CONF_SAUNA_MIN_LOAD, default=DEFAULT_MIN_LOAD): _number(1, 100, 1, "%"),
         vol.Optional(CONF_INFRARED_ENTITY): _entity(ENTITY_DOMAINS),
         vol.Optional(CONF_INFRARED_POWER): _number(0.1, 50, 0.1, "kW"),
         vol.Optional(CONF_INFRARED_TEMP_ENTITY): _entity(["number", "input_number"]),
+        vol.Optional(CONF_INFRARED_MAX_TEMP): _number(1, 150, 1, "°C"),
         vol.Optional(CONF_INFRARED_ENERGY_ENTITY): _entity(["sensor"]),
         vol.Required(CONF_INFRARED_MIN_LOAD, default=DEFAULT_MIN_LOAD): _number(1, 100, 1, "%"),
         vol.Required(CONF_MAX_MINUTES, default=DEFAULT_MAX_MINUTES): _number(
             MIN_MAX_MINUTES, MAX_MINUTES_LIMIT, 5, "min"
         ),
+        vol.Optional(CONF_STOP_ON_SHUTDOWN, default=False): selector.BooleanSelector(),
         vol.Optional(CONF_PUBLIC_URL): _text(),
         vol.Optional(CONF_WEBHOOK_SECRET): _text(True),
     }
@@ -150,9 +170,24 @@ async def _check_keys(hass, secret: str, publishable: str) -> str | None:
     return None
 
 
-def _check_units(user_input: dict[str, Any], publishable: str) -> str | None:
-    if not any(user_input.get(UNIT_ENTITY_KEYS[unit]) for unit in UNITS):
+def _own_url(hass: HomeAssistant) -> str:
+    """Home Assistant's own address, used for the guest link when none is typed in."""
+    try:
+        return get_url(hass, prefer_external=True, allow_internal=True)
+    except NoURLAvailableError:
+        return ""
+
+
+def _check_units(
+    user_input: dict[str, Any], publishable: str, own_url: str = ""
+) -> str | None:
+    chosen = [user_input.get(UNIT_ENTITY_KEYS[unit]) for unit in UNITS]
+    chosen = [entity_id for entity_id in chosen if entity_id]
+    if not chosen:
         return "no_unit"
+    if len(set(chosen)) != len(chosen):
+        # one switch for two heaters: stopping one guest would switch the other one's heat off
+        return "same_entity"
     for unit in UNITS:
         entity_id = user_input.get(UNIT_ENTITY_KEYS[unit])
         if entity_id and entity_id.split(".")[0] not in OFF_MEANS_STOPPED:
@@ -162,15 +197,48 @@ def _check_units(user_input: dict[str, Any], publishable: str) -> str | None:
     if (
         not user_input.get(CONF_PRICE_ENTITY)
         and not user_input.get(CONF_PRICE_AREA)
-        and user_input.get(CONF_FIXED_PRICE) is None
+        and not user_input.get(CONF_FIXED_PRICE)
     ):
         return "no_price"
     url = (user_input.get(CONF_PUBLIC_URL) or "").strip()
-    if url:
-        if not url.startswith(("http://", "https://")):
-            return "invalid_url"
-        if "_live_" in publishable and not url.startswith("https://"):
-            return "https_required"
+    if url and not url.startswith(("http://", "https://")):
+        return "invalid_url"
+    if "_live_" in publishable and not (url or own_url).startswith("https://"):
+        # real cards: the link the guests get must be encrypted, typed in or not
+        return "https_required"
+    return None
+
+
+async def _other_account(hass: HomeAssistant, entry: ConfigEntry, secret: str) -> str | None:
+    """An error key when the new key cannot finish what is still open.
+
+    A reservation can only be taken or released by the Stripe account that made it. With
+    another account's key every attempt would fail, and the money would be lost when the
+    reservation runs out. A new key for the same account is fine.
+    """
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        sessions = [
+            {"status": s.status, "settled": s.settled, "payment_intent_id": s.payment_intent_id}
+            for s in runtime.manager.history()
+        ]
+    else:
+        data = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load() or {}
+        sessions = [s for s in data.get("sessions", []) if isinstance(s, dict)]
+    open_ones = [
+        s
+        for s in sessions
+        if s.get("status") in (STATUS_PENDING, STATUS_ACTIVE) or not s.get("settled")
+    ]
+    if not open_ones:
+        return None
+    client = StripeClient(
+        async_get_clientsession(hass), secret, entry.options.get(CONF_STRIPE_API, STRIPE_API)
+    )
+    try:
+        await client.get_intent(open_ones[0]["payment_intent_id"])
+    except StripeError as err:
+        return "sessions_unfinished" if err.status == 404 else "cannot_connect"
     return None
 
 
@@ -217,7 +285,9 @@ class SaunaPayConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            error = _check_units(user_input, self._keys[CONF_PUBLISHABLE_KEY])
+            error = _check_units(
+                user_input, self._keys[CONF_PUBLISHABLE_KEY], _own_url(self.hass)
+            )
             if error is None:
                 return self.async_create_entry(
                     title="Sauna Pay",
@@ -238,15 +308,21 @@ class SaunaPayConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            error = await _check_keys(
-                self.hass, user_input[CONF_SECRET_KEY], user_input[CONF_PUBLISHABLE_KEY]
-            )
+            secret = user_input[CONF_SECRET_KEY].strip()
+            publishable = user_input[CONF_PUBLISHABLE_KEY].strip()
+            error = await _check_keys(self.hass, secret, publishable)
+            if error is None and secret != entry.data[CONF_SECRET_KEY]:
+                error = await _other_account(self.hass, entry, secret)
+            if error is None and "_live_" in publishable:
+                url = (entry.options.get(CONF_PUBLIC_URL) or "").strip() or _own_url(self.hass)
+                if not url.startswith("https://"):
+                    error = "https_required"
             if error is None:
                 return self.async_update_reload_and_abort(
                     entry,
                     data_updates={
-                        CONF_SECRET_KEY: user_input[CONF_SECRET_KEY].strip(),
-                        CONF_PUBLISHABLE_KEY: user_input[CONF_PUBLISHABLE_KEY].strip(),
+                        CONF_SECRET_KEY: secret,
+                        CONF_PUBLISHABLE_KEY: publishable,
                     },
                 )
             errors["base"] = error
@@ -272,7 +348,9 @@ class SaunaPayOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            error = _check_units(user_input, self.config_entry.data[CONF_PUBLISHABLE_KEY])
+            error = _check_units(
+                user_input, self.config_entry.data[CONF_PUBLISHABLE_KEY], _own_url(self.hass)
+            )
             if error is None:
                 # Fields the owner emptied are simply absent from `user_input`.
                 kept = {
