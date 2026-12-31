@@ -1,0 +1,68 @@
+# Raises the version on every deploy (a push to main that changes the integration).
+# Order: 2.0, 2.01, 2.0111, 2.0112, 2.0113 ... A new major (3.0) is set by hand in manifest.json.
+name: Version
+on:
+  push:
+    branches: [main]
+    paths: [custom_components/**]
+permissions:
+  contents: write
+concurrency:
+  group: version
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Set the next version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          node <<'JS'
+          const fs = require('fs'), { execFileSync } = require('child_process');
+          const cc = 'custom_components';
+          const comp = cc + '/' + fs.readdirSync(cc).find(d => fs.existsSync(cc + '/' + d + '/manifest.json'));
+          const manifest = comp + '/manifest.json';
+          const current = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
+          let previous = '0.0';
+          try {
+            const old = execFileSync('git', ['show', process.env.BEFORE + ':' + manifest], { encoding: 'utf8' });
+            previous = JSON.parse(old).version;
+          } catch {}
+          const parts = v => v.split('.').map(Number);
+          const newer = (a, b) => {
+            const x = parts(a), y = parts(b);
+            for (let i = 0; i < Math.max(x.length, y.length); i++)
+              if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+            return false;
+          };
+          const next = v => {
+            const [major, minor] = v.split('.');
+            if (minor === '0') return major + '.01';
+            if (minor === '01') return major + '.0111';
+            return major + '.0' + (Number(minor) + 1);
+          };
+          let version;
+          if (parts(current)[0] < 2 && parts(previous)[0] < 2) version = '2.0';
+          else if (parts(current)[0] >= 2 && (parts(previous)[0] < 2 || parts(current)[0] > parts(previous)[0])) version = current;
+          else version = next(newer(previous, current) ? previous : current);
+          for (const name of ['manifest.json', 'const.py', 'frontend/follow-up.js', 'frontend/menu.js']) {
+            const file = comp + '/' + name;
+            if (!fs.existsSync(file)) continue;
+            const text = fs.readFileSync(file, 'utf8');
+            const out = text.split('"' + current + '"').join('"' + version + '"')
+              .split('?v=' + current + '"').join('?v=' + version + '"');
+            if (out !== text) fs.writeFileSync(file, out);
+          }
+          console.log(current + ' -> ' + version);
+          JS
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          version=$(node -p "require('./$(ls custom_components/*/manifest.json)').version")
+          git commit -am "Version $version"
+          git pull --rebase origin main
+          git push origin main
