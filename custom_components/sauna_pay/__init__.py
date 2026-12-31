@@ -13,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import (
     CONF_ACCESS_KEY,
@@ -206,7 +207,12 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
             notification_id=f"{DOMAIN}_link",
         )
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_STOP, stop, schema=vol.Schema({vol.Required("unit"): vol.In(UNITS)})
+    # admins only: otherwise any login (a house guest too) could stop a paying guest
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_STOP,
+        stop,
+        schema=vol.Schema({vol.Required("unit"): vol.In(UNITS)}),
     )
-    hass.services.async_register(DOMAIN, SERVICE_SHOW_LINK, show_link)
+    async_register_admin_service(hass, DOMAIN, SERVICE_SHOW_LINK, show_link)
