@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -20,6 +21,9 @@ from homeassistant.helpers.storage import Store
 from .const import (
     DEVICE_OFF_CONFIRM,
     DEVICE_OFF_GRACE,
+    DEVICE_OFF_WAIT,
+    DEVICE_ON_WAIT,
+    DOMAIN,
     EVENT_FINISHED,
     HISTORY_LIMIT,
     MIN_MINUTES,
@@ -48,6 +52,7 @@ MESSAGES = {
     "bad_duration": "Ugyldig tid.",
     "bad_temperature": "Ugyldig temperatur.",
     "busy": "Er optaget lige nu. Prøv igen om lidt.",
+    "device_unavailable": "Kan ikke tændes lige nu. Prøv igen om lidt.",
     "price_unavailable": "Prisen kan ikke beregnes lige nu. Prøv igen om lidt.",
     "payment_unavailable": "Betalingen kan ikke startes lige nu. Prøv igen om lidt.",
     "not_found": "Sessionen findes ikke.",
@@ -187,6 +192,7 @@ class SessionManager:
         self._lock = asyncio.Lock()
         self._timers: dict[str, CALLBACK_TYPE] = {}
         self._off_since: dict[str, float] = {}
+        self._off_alerts: set[str] = set()  # heaters the owner was told we cannot switch off
         self._unsub_tick: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------------ setup
@@ -216,7 +222,7 @@ class SessionManager:
         finished = [
             s
             for s in self._sessions.values()
-            if s.status in (STATUS_FINISHED, STATUS_CANCELLED) and s.settled
+            if s.status in (STATUS_FINISHED, STATUS_CANCELLED) and s.settled and s.device_off_done
         ]
         if len(finished) > HISTORY_LIMIT:
             finished.sort(key=lambda s: s.created_at)
@@ -357,7 +363,7 @@ class SessionManager:
             "id": unit,
             "label": UNIT_LABELS[unit],
             "busy": self.current(unit) is not None,
-            "available": True,
+            "available": self._heating(config.entity_id) is not None,
         }
         try:
             price = self.price_per_kwh()
@@ -391,7 +397,8 @@ class SessionManager:
                 continue
             if session.status == STATUS_ACTIVE:
                 return session
-            if session.status == STATUS_FINISHED and not session.device_off_done:
+            if not session.device_off_done:
+                # stopped or given up, but the heater has not confirmed that it is off
                 return session
             if (
                 session.status == STATUS_PENDING
@@ -479,6 +486,9 @@ class SessionManager:
         if config is None:
             raise SessionError("unknown_unit")
         quote = self.quote(unit, max_minutes, temperature)
+        if self._heating(config.entity_id) is None:
+            # never take a reservation for a heater we cannot reach
+            raise SessionError("device_unavailable")
         async with self._lock:
             if self.current(unit) is not None:
                 raise SessionError("busy")
@@ -550,6 +560,18 @@ class SessionManager:
             if config is None:
                 await self._cancel_locked(session, "unit_removed")
                 raise SessionError("unknown_unit")
+            if self._heating(config.entity_id) is None:
+                # Home Assistant skips a device it cannot reach without any error, so the
+                # guest would pay for a heater that never came on.
+                _LOGGER.error("%s cannot be reached; not starting", config.entity_id)
+                await self._cancel_locked(session, "start_failed")
+                raise SessionError("start_failed")
+            # Written down before the heater is touched: whatever interrupts the start from
+            # here on (a restart, a lost connection), the safety net knows the heater may be
+            # on and switches it off.
+            session.entity_id = config.entity_id
+            session.device_off_done = False
+            await self._async_save()
             try:
                 await self._start_device(config, session.temperature)
             except Exception as err:  # noqa: BLE001 - any failure means "do not start"
@@ -560,8 +582,6 @@ class SessionManager:
             session.status = STATUS_ACTIVE
             session.started_at = now
             session.ends_at = now + session.max_minutes * 60
-            session.entity_id = config.entity_id
-            session.device_off_done = False
             session.energy_entity = config.energy_entity
             session.energy_start = self._read_energy_kwh(config.energy_entity)
             session.last_sample = now
@@ -636,9 +656,7 @@ class SessionManager:
         for other in self._sessions.values():
             if other.id == session.id or other.unit != session.unit:
                 continue
-            if other.status == STATUS_ACTIVE or (
-                other.status == STATUS_FINISHED and not other.device_off_done
-            ):
+            if other.status == STATUS_ACTIVE or not other.device_off_done:
                 return other
         return None
 
@@ -651,8 +669,98 @@ class SessionManager:
             "homeassistant", "turn_on" if on else "turn_off", {"entity_id": entity_id}
         )
 
+    def _heating(self, entity_id: str) -> bool | None:
+        """Whether the heater reports on (True) or off (False); None when it cannot be reached."""
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            return None
+        return state.state != "off"
+
+    async def _wait_for(self, entity_id: str, on: bool, seconds: float) -> bool:
+        """Wait until the heater itself reports the wanted state. False if it never does."""
+        deadline = time.monotonic() + seconds
+        while self._heating(entity_id) is not on:
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.25)
+        return True
+
+    def _gone(self, entity_id: str) -> bool:
+        """The entity no longer exists in Home Assistant at all (not merely out of reach)."""
+        return (
+            self.hass.is_running
+            and self.hass.states.get(entity_id) is None
+            and er.async_get(self.hass).async_get(entity_id) is None
+        )
+
+    async def _switch_off(self, session: Session) -> bool:
+        """Switch the heater off. True only once the heater itself reports that it is off.
+
+        Home Assistant skips a device it cannot reach without raising an error, so the
+        answer is read from the heater's state and never taken from the call. Until it is
+        True the heater counts as possibly on: the tick tries again and the unit stays busy.
+        """
+        entity_id = session.entity_id
+        if not entity_id:
+            return True
+        first = entity_id not in self._off_alerts
+        if self._gone(entity_id):
+            # nothing left to switch; only the owner can check the heater now
+            self._alert(session.unit, entity_id, "gone")
+            return True
+        off = False
+        if self._heating(entity_id) is None:
+            _LOGGER.log(
+                logging.ERROR if first else logging.DEBUG,
+                "%s cannot be reached, so it is not switched off yet (will retry)",
+                entity_id,
+            )
+        else:
+            try:
+                await self._set_device(entity_id, False)
+                off = await self._wait_for(entity_id, False, DEVICE_OFF_WAIT)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.error("Could not switch off %s (will retry): %s", entity_id, err)
+            else:
+                if not off:
+                    _LOGGER.log(
+                        logging.ERROR if first else logging.DEBUG,
+                        "%s still reports that it is on (will retry)",
+                        entity_id,
+                    )
+        self._alert(session.unit, entity_id, "off" if off else "stuck")
+        return off
+
+    def _alert(self, unit: str, entity_id: str, what: str) -> None:
+        """Tell the owner about a heater we cannot switch off; take the message away again."""
+        from homeassistant.components import persistent_notification  # noqa: PLC0415
+
+        note = f"{DOMAIN}_off_{unit}"
+        if what == "off":
+            if entity_id in self._off_alerts:
+                self._off_alerts.discard(entity_id)
+                persistent_notification.async_dismiss(self.hass, note)
+            return
+        if entity_id in self._off_alerts:
+            return
+        self._off_alerts.add(entity_id)
+        label = UNIT_LABELS.get(unit, unit)
+        if what == "gone":
+            text = (
+                f"{label} kunne ikke slukkes: {entity_id} findes ikke længere i Home Assistant. "
+                "Sluk den selv."
+            )
+        else:
+            text = (
+                f"{label} kunne ikke slukkes: {entity_id} svarer ikke. Sluk den selv. "
+                "Sauna Pay prøver igen hvert halve minut."
+            )
+        persistent_notification.async_create(
+            self.hass, text, title="Sauna Pay", notification_id=note
+        )
+
     async def _start_device(self, config: UnitConfig, temperature: int | None) -> None:
-        """Write the chosen degrees, then switch the heater on."""
+        """Write the chosen degrees, switch the heater on and wait until it says it is on."""
         target = self.temperature_entity(config.unit)
         if temperature is not None and target:
             domain = target.split(".")[0]
@@ -663,6 +771,8 @@ class SessionManager:
             elif domain in ("number", "input_number"):
                 await self._call(domain, "set_value", {"entity_id": target, "value": temperature})
         await self._set_device(config.entity_id, True)
+        if not await self._wait_for(config.entity_id, True, DEVICE_ON_WAIT):
+            raise RuntimeError(f"{config.entity_id} did not report that it is on")
 
     # Consumption -----------------------------------------------------------
 
@@ -754,14 +864,8 @@ class SessionManager:
 
     async def _settle_locked(self, session: Session) -> None:
         """Switch the heater off and take (or release) the money; retried by the tick."""
-        if not session.device_off_done and session.entity_id:
-            try:
-                await self._set_device(session.entity_id, False)
-                session.device_off_done = True
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.error(
-                    "Could not switch off %s (will retry): %s", session.entity_id, err
-                )
+        if not session.device_off_done:
+            session.device_off_done = await self._switch_off(session)
         if not session.settled:
             try:
                 await self._capture(session)
@@ -837,21 +941,24 @@ class SessionManager:
                 raise
 
     async def _cancel_locked(self, session: Session, reason: str) -> None:
-        """Release a reservation that never turned into a running heater."""
+        """Release a reservation that never turned into a running heater; retried by the tick."""
         session.status = STATUS_CANCELLED
         session.stop_reason = reason
-        session.device_off_done = True
-        try:
-            await self._release(session)
-            session.settled = True
-            session.error = None
-        except StripeError as err:
-            session.error = err.message
-            _LOGGER.error(
-                "Could not release the reservation for %s (will retry): %s",
-                session.id,
-                err.message,
-            )
+        if not session.device_off_done:
+            # the start was given up after the heater may already have been switched on
+            session.device_off_done = await self._switch_off(session)
+        if not session.settled:
+            try:
+                await self._release(session)
+                session.settled = True
+                session.error = None
+            except StripeError as err:
+                session.error = err.message
+                _LOGGER.error(
+                    "Could not release the reservation for %s (will retry): %s",
+                    session.id,
+                    err.message,
+                )
         await self._async_save()
         self._notify()
 
@@ -863,7 +970,11 @@ class SessionManager:
             now = self._now()
             for session in list(self._sessions.values()):
                 if session.status == STATUS_PENDING:
-                    if now - session.created_at > PENDING_TIMEOUT:
+                    if not session.device_off_done:
+                        # a start that was interrupted halfway (we hold the lock, so none
+                        # is running now): the heater may be on and nobody is paying
+                        await self._cancel_locked(session, "start_failed")
+                    elif now - session.created_at > PENDING_TIMEOUT:
                         await self._cancel_locked(session, "timeout")
                 elif session.status == STATUS_ACTIVE:
                     self._sample_power(session, now)
@@ -874,7 +985,9 @@ class SessionManager:
                 elif session.status == STATUS_FINISHED:
                     if not (session.device_off_done and session.settled):
                         await self._settle_locked(session)
-                elif session.status == STATUS_CANCELLED and not session.settled:
+                elif session.status == STATUS_CANCELLED and not (
+                    session.device_off_done and session.settled
+                ):
                     await self._cancel_locked(session, session.stop_reason or "timeout")
         self._notify()
 

@@ -29,7 +29,7 @@ Indtast dem kun i Home Assistant, aldrig i en chat.
 Første skærm: nøglerne. Anden skærm:
 
 - **Strømpris:** vælg en sensor (fx Nord Pool eller Energi Data Service), og/eller et **prisområde** (DK1/DK2) for den indbyggede elpris, eller skriv en fast pris pr. kWh. Moms og fast tillæg pr. kWh lægges oven i sensor-/spotprisen. Tillæg: 25.
-- **Sauna / Infrarød:** kontakten der tænder og slukker, og effekten i kW.
+- **Sauna / Infrarød:** kontakten der tænder og slukker, og effekten i kW. Det skal være en `switch`, `input_boolean`, `climate`, `fan` eller `light`. Et script kan ikke bruges, fordi det ikke kan slukke varmen igen.
 - **Temperatur (valgfri):** en `number` eller `input_number`, hvis ovnen kan få en måltemperatur. Er kontakten en `climate`, bruges den automatisk. Uden temperatur vises kun tidsvalget.
 - **Forbrugssensor (valgfri):** en sensor i kWh eller W. Den gemmer det målte forbrug for hver session, så **Match forbrug** kan bruges.
 - **Maks. tid:** højst 180 minutter.
@@ -67,7 +67,10 @@ Kopiér **Signing secret** (`whsec_…`) ind under **Configure**.
 - Hvert påbegyndt minut tæller (mindst 1 minut), aldrig mere end den valgte tid.
 - Slukkes varmekilden fra panelet eller Harvia-appen (switch/climate), stopper tiden efter ca. 1–2 minutter.
 - Genstart af Home Assistant midt i en session er sikker: timeren genoptages.
-- Betaling eller slukning, der fejler (fx ingen internet), prøves igen hvert 30. sekund.
+- Varmen tændes kun, hvis kontakten kan nås, og den regnes først som tændt, når kontakten selv melder det. Ellers startes der ikke, og kortet belastes ikke.
+- Varmen regnes først som slukket, når kontakten selv melder det. Indtil da er varmekilden optaget, der prøves igen hvert 30. sekund, og du får en besked i Home Assistant om at slukke selv.
+- Bliver en start afbrudt på halvvejen (gæstens telefon mister forbindelsen, eller Home Assistant genstarter), slukkes varmen igen, og reservationen frigives.
+- Betaling, der fejler (fx ingen internet), prøves igen hvert 30. sekund.
 - Ikke-betalte forsøg droppes efter 10 minutter, og reservationen frigives.
 - Én gæst ad gangen pr. varmekilde.
 - Knappen **Sluk sauna / Sluk infrarød** i Home Assistant afslutter en session og trækker for de brugte minutter.
