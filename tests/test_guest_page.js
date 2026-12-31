@@ -14,6 +14,7 @@ const vm = require('node:vm');
 const PAGE = path.join(__dirname, '..', 'custom_components', 'sauna_pay', 'frontend', 'guest.html');
 const SCRIPT = fs
   .readFileSync(PAGE, 'utf8')
+  .replace(/\r\n/g, '\n') // a Windows checkout has CRLF
   .match(/<script nonce="__NONCE__">\n([\s\S]*?)\n<\/script>/)[1];
 const STORE = 'sauna_pay_session';
 const STATE = {
