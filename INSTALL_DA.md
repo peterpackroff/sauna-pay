@@ -82,7 +82,7 @@ Servicen `sauna_pay.show_link` viser linket som en besked i Home Assistant.
 Slet beskeden, når du har kopieret linket, for alle brugere kan læse beskeder.
 Sensoren **Link til gæster** er slået fra som standard, fordi alle brugere kan læse en sensor, og den gemmes i historikken.
 Du kan slå den til under enheden **Sauna Pay**, hvis du vil have den.
-Har du installeret før version 0.2.0, er din sensor stadig slået til: slå den fra, hvis andre end dig logger ind i Home Assistant.
+Har du installeret før version 2.0, er din sensor stadig slået til: slå den fra, hvis andre end dig logger ind i Home Assistant.
 Linket indeholder en lang tilfældig nøgle.
 Del det kun med gæster (fx som QR-kode).
 Skriv jeres Nabu Casa-adresse i **Adresse gæsterne bruger**.
@@ -153,7 +153,7 @@ Nøgler til en anden Stripe-konto kan ikke gemmes, mens en session kører eller 
 - Er der kun et ikke-betalt forsøg, frigives det, så ingen kan holde varmekilden optaget uden at betale.
 - Historikken gemmer de seneste 500 sessioner, der har kørt, og ikke-betalte forsøg kan ikke skubbe dem ud.
 
-## Når du opdaterer til version 0.2.0
+## Når du opdaterer til version 2.0
 
 - Sørg for, at kontakten eller ovnen har sin egen timer (se øverst).
 - Viser din prissensor allerede prisen inkl. moms og afgifter, så sæt kryds i **Prissensoren er allerede inkl. moms og afgifter** under **Configure**.
