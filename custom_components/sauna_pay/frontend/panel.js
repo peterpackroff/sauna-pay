@@ -13,6 +13,9 @@ const STOP_REASONS = {
   max_time: 'Maks. tid n\u00e5et',
   device_off: 'Enheden blev slukket',
   admin: 'Stoppet af administrator',
+  shutdown: 'Home Assistant lukkede ned',
+  disabled: 'Sauna Pay blev sl\u00e5et fra',
+  removed: 'Sauna Pay blev fjernet',
 };
 
 const MENU_ICON = 'M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z';
@@ -144,7 +147,23 @@ const when = (epochSeconds) =>
     ? new Intl.DateTimeFormat(LOCALE, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(epochSeconds * 1000))
     : '\u2013';
 
-const errorText = (err) => (err && err.message ? String(err.message) : 'Noget gik galt. Pr\u00f8v igen.');
+// The server names its errors by a key in the translation files (`exceptions`). When Home
+// Assistant has that text in the administrator's language it is used; otherwise the
+// server's own text is shown.
+const errorText = (err, hass) => {
+  if (err && err.translation_key && hass && typeof hass.localize === 'function') {
+    try {
+      const text = hass.localize(
+        `component.${err.translation_domain || 'sauna_pay'}.exceptions.${err.translation_key}.message`,
+        err.translation_placeholders || {},
+      );
+      if (text) return String(text);
+    } catch (ignored) {
+      // fall through to the server's own text
+    }
+  }
+  return err && err.message ? String(err.message) : 'Noget gik galt. Pr\u00f8v igen.';
+};
 
 class SaunaPayPanel extends HTMLElement {
   constructor() {
@@ -181,7 +200,10 @@ class SaunaPayPanel extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     this._syncMenu();
-    if (first) this._load();
+    if (first) {
+      this._loadTexts();
+      this._load();
+    }
   }
 
   get hass() {
@@ -215,6 +237,17 @@ class SaunaPayPanel extends HTMLElement {
 
   // ------------------------------------------------------------------- data
 
+  async _loadTexts() {
+    // the error texts in the administrator's language; without them the server's text is shown
+    try {
+      if (typeof this._hass.loadBackendTranslation === 'function') {
+        await this._hass.loadBackendTranslation('exceptions', 'sauna_pay');
+      }
+    } catch (ignored) {
+      // nothing to do
+    }
+  }
+
   async _load() {
     if (!this._hass) return;
     const ticket = ++this._ticket;
@@ -225,7 +258,7 @@ class SaunaPayPanel extends HTMLElement {
       this._error = null;
     } catch (err) {
       if (ticket !== this._ticket) return;
-      this._error = errorText(err);
+      this._error = errorText(err, this._hass);
     }
     this._render();
   }
@@ -244,8 +277,8 @@ class SaunaPayPanel extends HTMLElement {
       }
     } catch (err) {
       this._match[unit] = apply && previous && previous.result
-        ? { status: 'ready', result: previous.result, error: errorText(err) }
-        : { status: 'error', error: errorText(err) };
+        ? { status: 'ready', result: previous.result, error: errorText(err, this._hass) }
+        : { status: 'error', error: errorText(err, this._hass) };
     }
     this._render();
   }
@@ -407,6 +440,7 @@ class SaunaPayPanel extends HTMLElement {
           <td class="n">${num(avgKw, 2)}</td>
           <td class="n">${running ? '\u2013' : esc(money(h.charged_minor, h.currency))}</td>
           <td class="why">${esc(why)}</td>
+          <td>${esc(h.payment_intent_id || '\u2013')}</td>
         </tr>`;
       })
       .join('');
@@ -416,7 +450,7 @@ class SaunaPayPanel extends HTMLElement {
         <table class="history">
           <thead><tr>
             <th>Tidspunkt</th><th>Enhed</th><th class="n">Minutter</th><th class="n">Grader</th>
-            <th class="n">M\u00e5lt kWh</th><th class="n">M\u00e5lt kW i gennemsnit</th><th class="n">Betalt</th><th>\u00c5rsag til stop</th>
+            <th class="n">M\u00e5lt kWh</th><th class="n">M\u00e5lt kW i gennemsnit</th><th class="n">Betalt</th><th>\u00c5rsag til stop</th><th>Stripe-betaling</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
