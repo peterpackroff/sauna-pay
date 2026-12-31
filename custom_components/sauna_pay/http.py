@@ -8,7 +8,7 @@ unguessable. Money is only ever moved by the server after it has asked Stripe.
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import deque
 import hmac
 import json
 import logging
@@ -46,23 +46,32 @@ STATUS_FOR_CODE = {
 class RateLimiter:
     """Allow at most `limit` calls per `window` seconds for each key."""
 
-    def __init__(self, limit: int, window: float, now=time.monotonic) -> None:
+    def __init__(
+        self, limit: int, window: float, now=time.monotonic, max_keys: int = 10_000
+    ) -> None:
         self._limit = limit
         self._window = window
         self._now = now
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._max_keys = max_keys
+        # ordered by each key's latest allowed call, oldest first
+        self._hits: dict[str, deque[float]] = {}
 
     def allow(self, key: str) -> bool:
         now = self._now()
-        hits = self._hits[key]
+        hits = self._hits.get(key) or deque()
         while hits and now - hits[0] > self._window:
             hits.popleft()
         if len(hits) >= self._limit:
             return False
         hits.append(now)
-        if len(self._hits) > 2000:
-            for stale in [k for k, v in self._hits.items() if not v]:
-                del self._hits[stale]
+        self._hits.pop(key, None)
+        self._hits[key] = hits
+        while self._hits:
+            oldest = next(iter(self._hits))
+            fresh = now - self._hits[oldest][-1] <= self._window
+            if fresh and len(self._hits) <= self._max_keys:
+                break
+            del self._hits[oldest]
         return True
 
 
