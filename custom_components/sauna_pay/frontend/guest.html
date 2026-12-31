@@ -43,9 +43,9 @@
 <body>
 <main id="app"><p>Henter ...</p></main>
 <noscript><p>Siden kræver JavaScript.</p></noscript>
-<script type="application/json" id="cfg">__CONFIG__</script>
-<script src="https://js.stripe.com/v3/"></script>
-<script>
+<script type="application/json" id="cfg" nonce="__NONCE__">__CONFIG__</script>
+<script src="https://js.stripe.com/v3/" nonce="__NONCE__"></script>
+<script nonce="__NONCE__">
 "use strict";
 (function () {
   const cfg = JSON.parse(document.getElementById("cfg").textContent);
@@ -60,6 +60,7 @@
   let view = "home";
   let chosen = { unit: null, minutes: null };
   let skew = 0;              // server clock minus phone clock, in seconds
+  let fromBank = false;      // the page was opened by the bank's extra check sending the guest back
 
   function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -114,12 +115,41 @@
   function show(node) { app.replaceChildren(node); window.scrollTo(0, 0); }
   function errorBox(msg) { return h("div", { class: "error", role: "alert" }, msg); }
 
+  // The stored id is the guest's only way to press SLUK. It is thrown away only when the
+  // server itself says that the session is over (finished, cancelled) or does not exist:
+  // never because the network failed or an answer got lost.
+  function forget() { localStorage.removeItem(STORE); }
+  const minimumNote = (lead) => (state && state.minimum_minor ? " " + lead + " " + money(state.minimum_minor) + "." : "");
+
+  // Something got no clear answer: show it and let the guest try again. The id is kept.
+  function retry(message, again, canCancel) {
+    clearTimers();
+    view = "retry";
+    show(h("div", {}, h("h1", {}, "Det lykkedes ikke"), errorBox(message),
+      h("button", { class: "primary", onclick: () => { show(h("p", {}, "Henter ...")); again(); } }, "Prøv igen"),
+      canCancel ? h("button", { onclick: cancel }, "Annuller") : null));
+  }
+
+  // An action failed. Ask the server what became of the session before deciding anything:
+  // the heater may be on even though the answer never arrived.
+  async function recover(e) {
+    if (e.code === "not_found") { forget(); return home(e.message); }
+    try {
+      session = await api("/sessions/" + encodeURIComponent(session.id));
+    } catch (e2) {
+      if (e2.code === "not_found") { forget(); return home(e2.message); }
+      return retry(e.message, () => recover(e));
+    }
+    if (session.status === "active") return running();
+    if (session.status === "pending") return retry(e.message, start, true);
+    return done(session.status === "cancelled" && e.code && e.code !== "not_pending" ? { failed: e.message } : {});
+  }
+
   // ------------------------------------------------------------------ home
   async function home(message) {
     clearTimers();
     view = "home";
     session = null; clientSecret = null; elements = null;
-    localStorage.removeItem(STORE);
     const draw = () => {
       show(h("div", {},
         h("h1", {}, "Sauna og infrarød"),
@@ -132,7 +162,7 @@
           h("button", { class: "primary", disabled: u.busy || !u.available, onclick: () => pickDuration(u.id) },
             !u.available ? "Ikke tilgængelig" : u.busy ? "Optaget" : "Start " + u.label.toLowerCase())
         )),
-        h("p", { class: "small" }, "Du betaler kun for den tid, du bruger. Maks. 3 timer.")
+        h("p", { class: "small" }, "Du betaler kun for den tid, du bruger." + (state.max_minutes ? " Maks. " + dur(state.max_minutes) + "." : ""))
       ));
     };
     try { state = await api("/state"); } catch (e) { show(errorBox(e.message)); return; }
@@ -145,8 +175,10 @@
   // ------------------------------------------------------- minutes + degrees
   function perMinute(u, temp) {
     let load = 1;
-    if (u.temperature && temp != null && u.temperature.max > u.temperature.min) {
-      const share = (temp - u.temperature.min) / (u.temperature.max - u.temperature.min);
+    // full power is at the heater's own highest temperature, which can be above what a guest may choose
+    const top = u.temperature ? (u.temperature.load_max != null ? u.temperature.load_max : u.temperature.max) : null;
+    if (u.temperature && temp != null && top > u.temperature.min) {
+      const share = (Math.min(temp, top) - u.temperature.min) / (top - u.temperature.min);
       load = u.min_load + (1 - u.min_load) * share;
     }
     return u.full_per_minute_minor * load;
@@ -183,7 +215,7 @@
       temp ? h("div", { class: "field" }, h("div", { class: "row" }, h("span", {}, "Temperatur"), tempLabel), temp) : null,
       h("div", { class: "card" },
         h("p", { class: "small" }, "Pris for hele tiden"), price,
-        h("p", { class: "small" }, "Beløbet reserveres på dit kort, før du går i gang. Når du trykker SLUK, trækkes kun den tid, du har brugt. Resten frigives på dit kort.")),
+        h("p", { class: "small" }, "Beløbet reserveres på dit kort, før du går i gang. Når du trykker SLUK, trækkes kun den tid, du har brugt. Resten frigives på dit kort." + minimumNote("Der trækkes dog mindst"))),
       h("button", { class: "primary", id: "go", onclick: createSession }, "Fortsæt til betaling"),
       h("button", { onclick: () => home() }, "Tilbage")
     ));
@@ -246,19 +278,30 @@
   }
 
   async function cancel() {
-    try { if (session) await post("/sessions/" + session.id + "/cancel"); } catch (e) { /* timed out anyway */ }
+    if (session) {
+      try {
+        session = await post("/sessions/" + session.id + "/cancel");
+        forget();
+      } catch (e) {
+        if (e.code === "not_found") forget();
+        else if (e.code === "not_pending") return recover(e);   // it has started or ended meanwhile
+        // no answer: the id is kept, and the next visit tries again
+      }
+    }
     home();
   }
 
   async function start() {
+    clearTimers();
+    view = "starting";
     show(h("div", {}, h("h1", {}, "Tænder ..."), h("p", {}, "Et øjeblik.")));
     try {
       session = await post("/sessions/" + session.id + "/confirm");
       localStorage.setItem(STORE, session.id);
       running();
     } catch (e) {
-      if (e.code === "payment_not_ready") { pay(e.message); return; }
-      done({ failed: e.message });
+      if (e.code === "payment_not_ready" && clientSecret) { pay(e.message); return; }
+      recover(e);
     }
   }
 
@@ -280,11 +323,13 @@
         h("p", {}, "Pris indtil nu: ", el.cost),
         h("p", { class: "small" }, "Slukker automatisk om ", el.left)),
       stop,
-      h("p", { class: "small" }, "Når du trykker SLUK, trækkes kun de brugte minutter. Resten af de " + money(session.hold_minor) + " frigives på dit kort.")
+      h("p", { class: "small" }, "Når du trykker SLUK, trækkes kun de brugte minutter. Resten af de " + money(session.hold_minor) + " frigives på dit kort." + minimumNote("Der trækkes dog mindst"))
     ));
     const draw = () => {
       const elapsed = Math.max(0, nowServer() - session.started_at);
-      const minutes = Math.min(session.max_minutes, Math.max(1, Math.ceil(elapsed / 60)));
+      // time the system was away (a power cut, for instance) is not paid for
+      const paid = Math.max(0, elapsed - (session.unbilled_seconds || 0));
+      const minutes = Math.min(session.max_minutes, Math.max(1, Math.ceil(paid / 60)));
       el.used.textContent = clock(elapsed);
       el.cost.textContent = money(Math.min(session.hold_minor, Math.floor(minutes * session.price_minor + 0.5)));
       el.left.textContent = clock(session.ends_at - nowServer());
@@ -294,18 +339,25 @@
     every(5000, async () => {
       try {
         const s = await api("/sessions/" + session.id);
-        if (s.status !== "active") { session = s; done({}); }
-      } catch (e) { /* offline: keep counting locally */ }
+        if (view !== "running") return;
+        session = s;
+        if (s.status !== "active") done({});
+      } catch (e) {
+        if (e.code === "not_found" && view === "running") { forget(); home(e.message); }
+        /* otherwise offline: keep counting locally */
+      }
     });
   }
 
   async function stopNow() {
     clearTimers();
+    view = "stopping";
     show(h("div", {}, h("h1", {}, "Slukker ..."), h("p", {}, "Et øjeblik.")));
     try {
       session = await post("/sessions/" + session.id + "/stop");
       done({});
     } catch (e) {
+      if (e.code === "not_found") { forget(); home(e.message); return; }
       running();
       app.prepend(errorBox(e.message));
     }
@@ -315,7 +367,8 @@
   async function done(extra) {
     clearTimers();
     view = "done";
-    localStorage.removeItem(STORE);
+    // the server has said that the session is over: only now may the id go
+    if (session && (session.status === "finished" || session.status === "cancelled")) forget();
     if (extra.failed) {
       show(h("div", {}, h("h1", {}, "Det lykkedes ikke"), errorBox(extra.failed),
         h("p", {}, "Hvis der er reserveret penge på dit kort, frigives de automatisk."),
@@ -328,7 +381,8 @@
       body = [h("h1", {}, "Intet trukket"), h("p", {}, "Reservationen er frigivet, og der er ikke trukket penge fra dit kort.")];
     } else {
       const left = session.hold_minor - session.amount_minor;
-      const why = { max_time: "Maks. tid blev nået, så " + u.toLowerCase() + " slukkede.", device_off: u + " blev slukket, så vi stoppede tiden." }[session.stop_reason];
+      const off = u + " blev slukket, så vi stoppede tiden.";
+      const why = { max_time: "Maks. tid blev nået, så " + u.toLowerCase() + " slukkede.", device_off: off, shutdown: off, disabled: off, removed: off }[session.stop_reason];
       body = [
         h("h1", {}, "Tak for denne gang"),
         why ? h("p", {}, why) : null,
@@ -345,20 +399,29 @@
   // ----------------------------------------------------------------- start
   async function resume() {
     const fromUrl = new URLSearchParams(location.search).get("session");
-    const id = fromUrl || localStorage.getItem(STORE);
-    if (fromUrl) history.replaceState(null, "", location.pathname);
+    if (fromUrl) {
+      // Back from the bank's extra check, maybe in another browser than the one that
+      // started: keep the id before it is taken out of the address.
+      fromBank = true;
+      localStorage.setItem(STORE, fromUrl);
+      history.replaceState(null, "", location.pathname);
+    }
+    const id = localStorage.getItem(STORE);
     if (!id) return home();
     try {
       state = await api("/state");
       session = await api("/sessions/" + encodeURIComponent(id));
-    } catch (e) { return home(); }
+    } catch (e) {
+      if (e.code === "not_found") { forget(); return home(); }
+      return retry(e.message, resume);   // no answer: the id is kept
+    }
     if (session.status === "active") return running();
     if (session.status === "pending") {
-      if (fromUrl) return start();   // back from the bank's extra check
-      try { await post("/sessions/" + session.id + "/cancel"); } catch (e) { /* timed out anyway */ }
-      return home();                 // abandoned before paying
+      if (fromBank) return start();    // back from the bank's extra check
+      return cancel();                 // abandoned before paying
     }
-    if (fromUrl || !session.settled) return done({});
+    if (fromBank || !session.settled) return done({});
+    forget();
     return home();
   }
 

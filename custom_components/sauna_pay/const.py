@@ -17,6 +17,8 @@ CONF_WEBHOOK_SECRET = "webhook_secret"
 CONF_PUBLIC_URL = "public_url"
 CONF_MAX_MINUTES = "max_minutes"
 CONF_PRICE_ENTITY = "price_entity"  # sensor with the current electricity price, kr/kWh incl. tax
+# The sensor already holds VAT and tariffs: VAT and the fixed addition go on the spot price only.
+CONF_SENSOR_PRICE_FINAL = "sensor_price_final"
 CONF_MARKUP = "markup_percent"
 CONF_PRICE_AREA = "price_area"  # built-in Danish spot price (DK1 or DK2)
 CONF_PRICE_VAT = "price_vat_percent"  # VAT added on top of the sensor or spot price
@@ -27,11 +29,17 @@ CONF_SAUNA_POWER = "sauna_power_kw"
 CONF_SAUNA_TEMP_ENTITY = "sauna_temperature_entity"
 CONF_SAUNA_ENERGY_ENTITY = "sauna_energy_entity"
 CONF_SAUNA_MIN_LOAD = "sauna_min_load_percent"
+CONF_SAUNA_MAX_TEMP = "sauna_max_temperature"  # highest degrees a guest may choose
 CONF_INFRARED_ENTITY = "infrared_entity"
 CONF_INFRARED_POWER = "infrared_power_kw"
 CONF_INFRARED_TEMP_ENTITY = "infrared_temperature_entity"
 CONF_INFRARED_ENERGY_ENTITY = "infrared_energy_entity"
 CONF_INFRARED_MIN_LOAD = "infrared_min_load_percent"
+CONF_INFRARED_MAX_TEMP = "infrared_max_temperature"
+# Switch the heat off (and take payment for the minutes used) when Home Assistant shuts down.
+CONF_STOP_ON_SHUTDOWN = "stop_on_shutdown"
+# Set by the switch "Åben for gæster", not by the options screen.
+CONF_GUESTS_OPEN = "guests_open"
 # Hidden, for tests only: point the Stripe client at a stand-in server.
 CONF_STRIPE_API = "stripe_api_base"
 
@@ -53,6 +61,10 @@ UNIT_LOAD_KEYS = {
     UNIT_SAUNA: CONF_SAUNA_MIN_LOAD,
     UNIT_INFRARED: CONF_INFRARED_MIN_LOAD,
 }
+UNIT_MAX_TEMP_KEYS = {
+    UNIT_SAUNA: CONF_SAUNA_MAX_TEMP,
+    UNIT_INFRARED: CONF_INFRARED_MAX_TEMP,
+}
 
 CURRENCY = "dkk"
 DEFAULT_MARKUP = 25  # percent on top of what the electricity costs us
@@ -64,7 +76,9 @@ DEFAULT_MAX_MINUTES = 180
 MIN_MAX_MINUTES = 10
 
 # A session that was started but never paid is dropped after this long.
-PENDING_TIMEOUT = 10 * 60
+PENDING_TIMEOUT = 5 * 60
+# A reservation is given up after this many cards were refused for it (told by Stripe's webhook).
+MAX_PAYMENT_FAILURES = 3
 # The heater is never switched off by the "device is off" rule before this.
 DEVICE_OFF_GRACE = 90
 DEVICE_OFF_CONFIRM = 60
@@ -72,7 +86,16 @@ DEVICE_OFF_CONFIRM = 60
 DEVICE_ON_WAIT = 15
 DEVICE_OFF_WAIT = 10
 TICK_SECONDS = 30
-HISTORY_LIMIT = 500
+HISTORY_LIMIT = 500  # sessions that really ran
+UNSTARTED_LIMIT = 50  # reservations that never started, counted on their own
+# Home Assistant counts as "was away" when a running session was not looked at for this long.
+AWAY_SECONDS = 90
+# Taking the money is tried again with longer and longer breaks, at most this long apart.
+SETTLE_RETRY_MAX = 3600
+# The owner is told once this many attempts in a row have failed.
+SETTLE_ALERT_AFTER = 3
+# How long an unload waits for a payment that is on its way to Stripe.
+SETTLE_WAIT = 35
 
 # The only kinds of entity a heater may be wired to: their "off" state means "not heating".
 # A script is not among them: switching a script off only stops the script, never what it
@@ -85,6 +108,8 @@ STRIPE_MINIMUM_MINOR = {"dkk": 250, "eur": 50, "usd": 50, "sek": 300, "nok": 300
 
 STORAGE_KEY = "sauna_pay.sessions"
 STORAGE_VERSION = 1
+# A small file of its own, written every tick while a heater runs: when it was last seen on.
+STORAGE_KEY_SEEN = "sauna_pay.seen"
 
 SIGNAL_UPDATE = "sauna_pay_update"
 EVENT_FINISHED = "sauna_pay_session_finished"

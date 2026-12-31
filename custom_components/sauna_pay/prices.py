@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import math
 import time
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -28,19 +29,24 @@ RETRY_SECONDS = 300
 MAX_AGE_SECONDS = 6 * 3600
 
 
-def parse_records(records: list[dict[str, Any]]) -> list[tuple[float, float]]:
-    """(slot start as epoch seconds, kr per kWh), oldest first. Bad rows are skipped."""
+def parse_records(records: Any) -> list[tuple[float, float]]:
+    """(slot start as epoch seconds, kr per kWh), oldest first. Bad rows are skipped.
+
+    Anything that is not a list of rows (an empty answer, for instance) gives no prices.
+    """
     slots = []
-    for record in records:
+    for record in records if isinstance(records, list) else []:
         try:
             start = (
                 datetime.fromisoformat(record["TimeUTC"])
                 .replace(tzinfo=timezone.utc)
                 .timestamp()
             )
-            slots.append((start, float(record["DayAheadPriceDKK"]) / 1000))
+            price = float(record["DayAheadPriceDKK"]) / 1000
         except (KeyError, TypeError, ValueError):
             continue
+        if math.isfinite(price):
+            slots.append((start, price))
     slots.sort()
     return slots
 
@@ -110,8 +116,8 @@ class SpotPriceFeed:
             ) as response:
                 response.raise_for_status()
                 body = await response.json(content_type=None)
-            slots = parse_records(body.get("records", []))
-        except (aiohttp.ClientError, TimeoutError, ValueError, AttributeError) as err:
+            slots = parse_records(body.get("records") if isinstance(body, dict) else None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             _LOGGER.warning("Could not fetch the electricity price (keeping the old one): %s", err)
             return False
         if not slots:

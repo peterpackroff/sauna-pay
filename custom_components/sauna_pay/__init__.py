@@ -5,20 +5,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 from pathlib import Path
+import secrets
+from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Context, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.start import async_at_started
 
 from .const import (
     CONF_ACCESS_KEY,
     CONF_FIXED_PRICE,
+    CONF_GUESTS_OPEN,
     CONF_MARKUP,
     CONF_MAX_MINUTES,
     CONF_PRICE_ADDITION,
@@ -28,6 +34,8 @@ from .const import (
     CONF_PUBLIC_URL,
     CONF_PUBLISHABLE_KEY,
     CONF_SECRET_KEY,
+    CONF_SENSOR_PRICE_FINAL,
+    CONF_STOP_ON_SHUTDOWN,
     CONF_STRIPE_API,
     CONF_WEBHOOK_SECRET,
     CURRENCY,
@@ -37,6 +45,7 @@ from .const import (
     DOMAIN,
     SERVICE_SHOW_LINK,
     SERVICE_STOP,
+    SIGNAL_UPDATE,
     STRIPE_API,
     MAX_MINUTES_LIMIT,
     OFF_MEANS_STOPPED,
@@ -44,6 +53,7 @@ from .const import (
     UNIT_ENTITY_KEYS,
     UNIT_LABELS,
     UNIT_LOAD_KEYS,
+    UNIT_MAX_TEMP_KEYS,
     UNIT_POWER_KEYS,
     UNIT_TEMP_KEYS,
     UNITS,
@@ -57,8 +67,10 @@ from .websocket import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "button"]
+PLATFORMS = ["sensor", "button", "switch"]
 PAGE_FILE = Path(__file__).parent / "frontend" / "guest.html"
+# Errors an administrator can meet that have a text of their own in the translations.
+ADMIN_ERRORS = ("not_active", "not_loaded")
 
 
 @dataclass
@@ -73,6 +85,9 @@ class SaunaPayRuntime:
     page_template: str
     limiter: RateLimiter
     create_limiter: RateLimiter
+    # The settings as they were when this was set up, without the two that are applied
+    # at once (the guest link and "open for guests"): a change to the rest means a reload.
+    settings: tuple[dict[str, Any], dict[str, Any]]
 
 
 def build_units(options: dict) -> dict[str, UnitConfig]:
@@ -86,6 +101,11 @@ def build_units(options: dict) -> dict[str, UnitConfig]:
             # a script, for example: it can switch the heater on but never off again
             _LOGGER.error("%s cannot switch the heater off again; %s is not offered", entity_id, unit)
             continue
+        if any(other.entity_id == entity_id for other in units.values()):
+            # two heaters on one switch: stopping one would switch the other guest's heat off
+            _LOGGER.error("%s is already used by another heater; %s is not offered", entity_id, unit)
+            continue
+        ceiling = options.get(UNIT_MAX_TEMP_KEYS[unit])
         units[unit] = UnitConfig(
             unit=unit,
             entity_id=entity_id,
@@ -96,8 +116,45 @@ def build_units(options: dict) -> dict[str, UnitConfig]:
             ),
             temperature_entity=options.get(UNIT_TEMP_KEYS[unit]) or None,
             energy_entity=options.get(UNIT_ENERGY_KEYS[unit]) or None,
+            max_temperature=float(ceiling) if ceiling not in (None, "") else None,
         )
     return units
+
+
+def build_manager(hass: HomeAssistant, entry: ConfigEntry) -> SessionManager:
+    """The session manager with the entry's settings (not yet loaded or started)."""
+    options = entry.options
+    max_minutes = max(
+        10, min(int(options.get(CONF_MAX_MINUTES, DEFAULT_MAX_MINUTES)), MAX_MINUTES_LIMIT)
+    )
+    stripe = StripeClient(
+        async_get_clientsession(hass),
+        entry.data[CONF_SECRET_KEY],
+        options.get(CONF_STRIPE_API, STRIPE_API),
+    )
+    return SessionManager(
+        hass,
+        stripe,
+        build_units(dict(options)),
+        currency=CURRENCY,
+        max_minutes=max_minutes,
+        price_entity=options.get(CONF_PRICE_ENTITY) or None,
+        fixed_price=(
+            float(options[CONF_FIXED_PRICE])
+            if options.get(CONF_FIXED_PRICE) is not None
+            else None
+        ),
+        price_addition=float(options.get(CONF_PRICE_ADDITION) or 0),
+        price_vat=float(options.get(CONF_PRICE_VAT) or 0),
+        sensor_price_final=bool(options.get(CONF_SENSOR_PRICE_FINAL, False)),
+        price_feed=(
+            SpotPriceFeed(async_get_clientsession(hass), options[CONF_PRICE_AREA])
+            if options.get(CONF_PRICE_AREA)
+            else None
+        ),
+        markup_percent=float(options.get(CONF_MARKUP, DEFAULT_MARKUP)),
+        guests_open=bool(options.get(CONF_GUESTS_OPEN, True)),
+    )
 
 
 def guest_url(hass: HomeAssistant, entry: ConfigEntry) -> str:
@@ -111,37 +168,51 @@ def guest_url(hass: HomeAssistant, entry: ConfigEntry) -> str:
     return f"{base.rstrip('/')}/sauna-pay/{entry.data[CONF_ACCESS_KEY]}"
 
 
+def _settings(entry: ConfigEntry) -> tuple[dict[str, Any], dict[str, Any]]:
+    return (
+        {k: v for k, v in entry.data.items() if k != CONF_ACCESS_KEY},
+        {k: v for k, v in entry.options.items() if k != CONF_GUESTS_OPEN},
+    )
+
+
+async def async_require_admin(hass: HomeAssistant, context: Context | None) -> None:
+    """Refuse what a logged-in user who is not an administrator tries to do.
+
+    Automations and Home Assistant itself (no user) are let through.
+    """
+    if context is None or context.user_id is None:
+        return
+    user = await hass.auth.async_get_user(context.user_id)
+    if user is None or not user.is_admin:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="admin_only")
+
+
+def admin_error(err: SessionError) -> HomeAssistantError:
+    """A refusal in the administrator's own language (from the translation files)."""
+    if err.code in ADMIN_ERRORS:
+        return HomeAssistantError(translation_domain=DOMAIN, translation_key=err.code)
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="failed",
+        translation_placeholders={"reason": err.code},
+    )
+
+
+@callback
+def async_new_link(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Replace the guest link. The old one stops working at once."""
+    from homeassistant.components import persistent_notification
+
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_ACCESS_KEY: secrets.token_urlsafe(24)}
+    )
+    # a link shown earlier with `show_link` is no longer true
+    persistent_notification.async_dismiss(hass, f"{DOMAIN}_link")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Sauna Pay from a config entry."""
-    max_minutes = max(
-        10, min(int(entry.options.get(CONF_MAX_MINUTES, DEFAULT_MAX_MINUTES)), MAX_MINUTES_LIMIT)
-    )
-    stripe = StripeClient(
-        async_get_clientsession(hass),
-        entry.data[CONF_SECRET_KEY],
-        entry.options.get(CONF_STRIPE_API, STRIPE_API),
-    )
-    manager = SessionManager(
-        hass,
-        stripe,
-        build_units(dict(entry.options)),
-        currency=CURRENCY,
-        max_minutes=max_minutes,
-        price_entity=entry.options.get(CONF_PRICE_ENTITY) or None,
-        fixed_price=(
-            float(entry.options[CONF_FIXED_PRICE])
-            if entry.options.get(CONF_FIXED_PRICE) is not None
-            else None
-        ),
-        price_addition=float(entry.options.get(CONF_PRICE_ADDITION) or 0),
-        price_vat=float(entry.options.get(CONF_PRICE_VAT) or 0),
-        price_feed=(
-            SpotPriceFeed(async_get_clientsession(hass), entry.options[CONF_PRICE_AREA])
-            if entry.options.get(CONF_PRICE_AREA)
-            else None
-        ),
-        markup_percent=float(entry.options.get(CONF_MARKUP, DEFAULT_MARKUP)),
-    )
+    manager = build_manager(hass, entry)
     page_template = await hass.async_add_executor_job(PAGE_FILE.read_text, "utf-8")
     runtime = SaunaPayRuntime(
         entry=entry,
@@ -152,6 +223,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         page_template=page_template,
         limiter=RateLimiter(240, 60),
         create_limiter=RateLimiter(20, 3600),
+        settings=_settings(entry),
     )
     await manager.async_setup()
     entry.runtime_data = runtime
@@ -169,24 +241,59 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _remove_unused_entities(hass, entry, manager)
     _register_services(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+    entry.async_on_unload(entry.add_update_listener(_async_updated))
+
+    @callback
+    def check_link(hass: HomeAssistant) -> None:
+        _warn_about_link(hass, entry)
+
+    entry.async_on_unload(async_at_started(hass, check_link))
+
+    if entry.options.get(CONF_STOP_ON_SHUTDOWN):
+
+        async def stop_all(_event: Event) -> None:
+            # the owner's choice: no heat while Home Assistant is not there to watch it
+            await manager.async_stop_all("shutdown")
+
+        entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_all))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload; a running session keeps running (its timer is restored on setup)."""
+    """Unload. On a plain reload a running session keeps running (its timer is restored
+    on setup). When the integration is switched off, every session is stopped first:
+    nothing would be left to switch the heat off.
+    """
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.manager.async_unload()
+        manager: SessionManager = entry.runtime_data.manager
         hass.data.get(DOMAIN, {}).pop("runtime", None)
+        if entry.disabled_by is not None:
+            await manager.async_stop_all("disabled", reservations=True)
+        await manager.async_unload()
         hass.services.async_remove(DOMAIN, SERVICE_STOP)
         hass.services.async_remove(DOMAIN, SERVICE_SHOW_LINK)
         await async_unregister_panel(hass)
     return unloaded
 
 
-async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The integration is deleted: stop what is still running (heat off, minutes paid)."""
+    manager = build_manager(hass, entry)
+    await manager.async_load()
+    await manager.async_stop_all("removed", reservations=True)
+    await manager.async_unload()
+
+
+async def _async_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Settings were saved. A new guest link and "open for guests" apply at once."""
+    runtime: SaunaPayRuntime | None = getattr(entry, "runtime_data", None)
+    if runtime is None or runtime.settings != _settings(entry):
+        await hass.config_entries.async_reload(entry.entry_id)
+        return
+    runtime.access_key = entry.data[CONF_ACCESS_KEY]
+    runtime.manager.guests_open = bool(entry.options.get(CONF_GUESTS_OPEN, True))
+    async_dispatcher_send(hass, SIGNAL_UPDATE)
 
 
 def _warn_about_unsupported(
@@ -199,15 +306,42 @@ def _warn_about_unsupported(
         entity_id = entry.options.get(UNIT_ENTITY_KEYS[unit])
         note = f"{DOMAIN}_unsupported_{unit}"
         if entity_id and unit not in manager.units:
+            if entity_id.split(".")[0] in OFF_MEANS_STOPPED:
+                why = (
+                    f"{entity_id} er også valgt til den anden varmekilde. "
+                    "Vælg en kontakt for hver under Configure."
+                )
+            else:
+                why = (
+                    f"{entity_id} kan tænde varmen, men ikke slukke den igen. "
+                    "Vælg en kontakt under Configure."
+                )
             persistent_notification.async_create(
                 hass,
-                f"{UNIT_LABELS[unit]} er taget ud af drift: {entity_id} kan tænde varmen, men "
-                "ikke slukke den igen. Vælg en kontakt under Configure.",
+                f"{UNIT_LABELS[unit]} er taget ud af drift: {why}",
                 title="Sauna Pay",
                 notification_id=note,
             )
         else:
             persistent_notification.async_dismiss(hass, note)
+
+
+def _warn_about_link(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Real cards must never be entered on a page that is not encrypted."""
+    from homeassistant.components import persistent_notification
+
+    note = f"{DOMAIN}_https"
+    live = "_live_" in entry.data[CONF_PUBLISHABLE_KEY]
+    if live and not guest_url(hass, entry).startswith("https://"):
+        persistent_notification.async_create(
+            hass,
+            "Gæstelinket er ikke krypteret (https), selv om der bruges rigtige kort. "
+            "Skriv en adresse, der starter med https://, i Adresse gæsterne bruger under Configure.",
+            title="Sauna Pay",
+            notification_id=note,
+        )
+    else:
+        persistent_notification.async_dismiss(hass, note)
 
 
 def _remove_unused_entities(
@@ -226,7 +360,7 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         try:
             await entry.runtime_data.manager.async_stop_unit(call.data["unit"], "admin")
         except SessionError as err:
-            raise HomeAssistantError(err.message) from err
+            raise admin_error(err) from err
 
     async def show_link(call: ServiceCall) -> None:
         from homeassistant.components import persistent_notification
