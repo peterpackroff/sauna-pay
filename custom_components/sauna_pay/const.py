@@ -68,10 +68,15 @@ PENDING_TIMEOUT = 10 * 60
 # The heater is never switched off by the "device is off" rule before this.
 DEVICE_OFF_GRACE = 90
 DEVICE_OFF_CONFIRM = 60
+# Seconds we wait for the heater itself to report that it switched on or off.
+DEVICE_ON_WAIT = 15
+DEVICE_OFF_WAIT = 10
 TICK_SECONDS = 30
 HISTORY_LIMIT = 500
 
-# Entity domains whose "off" state means "not heating" (a script is off when idle).
+# The only kinds of entity a heater may be wired to: their "off" state means "not heating".
+# A script is not among them: switching a script off only stops the script, never what it
+# switched on, so the heater could not be switched off again.
 OFF_MEANS_STOPPED = ("switch", "input_boolean", "climate", "fan", "light")
 
 # Smallest amount Stripe accepts per currency, used only as a fallback when

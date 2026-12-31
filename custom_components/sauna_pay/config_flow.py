@@ -41,6 +41,7 @@ from .const import (
     DOMAIN,
     MAX_MINUTES_LIMIT,
     MIN_MAX_MINUTES,
+    OFF_MEANS_STOPPED,
     PRICE_AREAS,
     UNIT_ENTITY_KEYS,
     UNIT_POWER_KEYS,
@@ -48,7 +49,7 @@ from .const import (
 )
 from .stripe_api import StripeClient, StripeError
 
-ENTITY_DOMAINS = ["switch", "input_boolean", "climate", "fan", "light", "script"]
+ENTITY_DOMAINS = list(OFF_MEANS_STOPPED)
 UNIT_FIELDS = (
     CONF_PRICE_ENTITY,
     CONF_PRICE_AREA,
@@ -153,7 +154,10 @@ def _check_units(user_input: dict[str, Any], publishable: str) -> str | None:
     if not any(user_input.get(UNIT_ENTITY_KEYS[unit]) for unit in UNITS):
         return "no_unit"
     for unit in UNITS:
-        if user_input.get(UNIT_ENTITY_KEYS[unit]) and not user_input.get(UNIT_POWER_KEYS[unit]):
+        entity_id = user_input.get(UNIT_ENTITY_KEYS[unit])
+        if entity_id and entity_id.split(".")[0] not in OFF_MEANS_STOPPED:
+            return "unsupported_entity"
+        if entity_id and not user_input.get(UNIT_POWER_KEYS[unit]):
             return "power_required"
     if (
         not user_input.get(CONF_PRICE_ENTITY)

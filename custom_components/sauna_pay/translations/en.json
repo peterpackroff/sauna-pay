@@ -64,6 +64,7 @@
       "invalid_url": "The address must start with http:// or https://.",
       "https_required": "Real cards need an address that starts with https://.",
       "power_required": "Enter the power in kW for every heater you picked a switch for.",
+      "unsupported_entity": "Choose a switch that can turn the heat both on and off. A script cannot be used, because the heat could not be switched off again.",
       "no_price": "Pick a sensor with the electricity price, or enter a fixed price per kWh."
     },
     "abort": {
@@ -116,6 +117,7 @@
       "invalid_url": "The address must start with http:// or https://.",
       "https_required": "Real cards need an address that starts with https://.",
       "power_required": "Enter the power in kW for every heater you picked a switch for.",
+      "unsupported_entity": "Choose a switch that can turn the heat both on and off. A script cannot be used, because the heat could not be switched off again.",
       "no_price": "Pick a sensor with the electricity price, or enter a fixed price per kWh."
     }
   },

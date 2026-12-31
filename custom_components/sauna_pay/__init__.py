@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 
 import voluptuous as vol
@@ -38,8 +39,10 @@ from .const import (
     SERVICE_STOP,
     STRIPE_API,
     MAX_MINUTES_LIMIT,
+    OFF_MEANS_STOPPED,
     UNIT_ENERGY_KEYS,
     UNIT_ENTITY_KEYS,
+    UNIT_LABELS,
     UNIT_LOAD_KEYS,
     UNIT_POWER_KEYS,
     UNIT_TEMP_KEYS,
@@ -51,6 +54,8 @@ from .panel import async_register_panel, async_unregister_panel
 from .prices import SpotPriceFeed
 from .stripe_api import StripeClient
 from .websocket import async_register_websocket
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["sensor", "button"]
 PAGE_FILE = Path(__file__).parent / "frontend" / "guest.html"
@@ -76,6 +81,10 @@ def build_units(options: dict) -> dict[str, UnitConfig]:
     for unit in UNITS:
         entity_id = options.get(UNIT_ENTITY_KEYS[unit])
         if not entity_id:
+            continue
+        if entity_id.split(".")[0] not in OFF_MEANS_STOPPED:
+            # a script, for example: it can switch the heater on but never off again
+            _LOGGER.error("%s cannot switch the heater off again; %s is not offered", entity_id, unit)
             continue
         units[unit] = UnitConfig(
             unit=unit,
@@ -146,6 +155,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     await manager.async_setup()
     entry.runtime_data = runtime
+    _warn_about_unsupported(hass, entry, manager)
 
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data["runtime"] = runtime
@@ -177,6 +187,27 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _warn_about_unsupported(
+    hass: HomeAssistant, entry: ConfigEntry, manager: SessionManager
+) -> None:
+    """Tell the owner about a heater that is left out because it could not be switched off."""
+    from homeassistant.components import persistent_notification
+
+    for unit in UNITS:
+        entity_id = entry.options.get(UNIT_ENTITY_KEYS[unit])
+        note = f"{DOMAIN}_unsupported_{unit}"
+        if entity_id and unit not in manager.units:
+            persistent_notification.async_create(
+                hass,
+                f"{UNIT_LABELS[unit]} er taget ud af drift: {entity_id} kan tænde varmen, men "
+                "ikke slukke den igen. Vælg en kontakt under Configure.",
+                title="Sauna Pay",
+                notification_id=note,
+            )
+        else:
+            persistent_notification.async_dismiss(hass, note)
 
 
 def _remove_unused_entities(

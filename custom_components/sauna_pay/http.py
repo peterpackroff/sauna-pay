@@ -8,7 +8,9 @@ unguessable. Money is only ever moved by the server after it has asked Stripe.
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
+from collections.abc import Coroutine
 import hmac
 import json
 import logging
@@ -37,6 +39,7 @@ SECURITY_HEADERS = {
 STATUS_FOR_CODE = {
     "busy": 409,
     "price_unavailable": 503,
+    "device_unavailable": 503,
     "not_found": 404,
     "payment_unavailable": 502,
     "start_failed": 502,
@@ -96,6 +99,18 @@ def _runtime(hass: HomeAssistant, key: str) -> SaunaPayRuntime | None:
 
 def _client(request: web.Request) -> str:
     return request.remote or "unknown"
+
+
+async def _finish(hass: HomeAssistant, work: Coroutine[Any, Any, Any]) -> Any:
+    """Run `work` to the end even if the guest's phone drops the connection.
+
+    Home Assistant cancels a request the moment its connection is lost. A start that was
+    cut in half there could leave the heater on with nobody paying for it.
+    """
+    task = hass.async_create_task(work)
+    # if nobody is left to hear the answer, a refusal must not be logged as a crash
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    return await asyncio.shield(task)
 
 
 class _GuestView(HomeAssistantView):
@@ -222,13 +237,14 @@ class SessionActionView(_GuestView):
         if denied:
             return denied
         manager: SessionManager = runtime.manager
+        hass: HomeAssistant = request.app["hass"]
         try:
             if action == "confirm":
-                session = await manager.async_confirm(session_id)
+                session = await _finish(hass, manager.async_confirm(session_id))
             elif action == "stop":
-                session = await manager.async_stop(session_id, "guest")
+                session = await _finish(hass, manager.async_stop(session_id, "guest"))
             elif action == "cancel":
-                session = await manager.async_cancel(session_id)
+                session = await _finish(hass, manager.async_cancel(session_id))
             else:
                 return _error("bad_request", "Ugyldig handling.", 404)
         except SessionError as err:
