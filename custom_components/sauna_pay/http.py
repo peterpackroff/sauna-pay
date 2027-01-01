@@ -219,6 +219,7 @@ class PageView(_GuestView):
             {
                 "api": f"/api/sauna_pay/{key}",
                 "publishableKey": runtime.publishable_key,
+                "seller": runtime.seller,
             }
         ).replace("<", "\\u003c")
         nonce = secrets.token_urlsafe(16)

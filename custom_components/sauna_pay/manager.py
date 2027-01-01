@@ -686,6 +686,8 @@ class SessionManager:
                 else self._amount_for(session, minutes)
             ),
             "stop_reason": session.stop_reason,
+            # the number Stripe knows the payment by, for the receipt
+            "reference": session.payment_intent_id,
         }
 
     def history_public(self) -> list[dict[str, Any]]:

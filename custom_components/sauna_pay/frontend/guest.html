@@ -216,10 +216,52 @@
       h("div", { class: "card" },
         h("p", { class: "small" }, "Pris for hele tiden"), price,
         h("p", { class: "small" }, "Beløbet reserveres på dit kort, før du går i gang. Når du trykker SLUK, trækkes kun den tid, du har brugt. Resten frigives på dit kort." + minimumNote("Der trækkes dog mindst"))),
+      cfg.seller ? h("p", { class: "small" }, "Når du fortsætter, accepterer du ",
+        h("a", { href: "#", onclick: (e) => { e.preventDefault(); terms(); } }, "vilkårene og reglerne om dine oplysninger"), ".") : null,
       h("button", { class: "primary", id: "go", onclick: createSession }, "Fortsæt til betaling"),
       h("button", { onclick: () => home() }, "Tilbage")
     ));
     draw();
+  }
+
+  function terms() {
+    const back = app.firstChild;
+    const s = cfg.seller;
+    const line = (text) => h("p", { class: "small" }, text);
+    view = "terms";
+    show(h("div", {},
+      h("h1", {}, "Vilkår"),
+      h("div", { class: "card" }, h("h2", {}, "Sælger"),
+        h("p", { class: "small" }, s.name, h("br"), s.address, h("br"),
+          s.cvr ? ["CVR " + s.cvr, h("br")] : null, s.email + " · " + s.phone)),
+      h("div", { class: "card" }, h("h2", {}, "Køb og betaling"),
+        line("Du vælger selv tid og temperatur og ser prisen, før du betaler."),
+        line("Beløbet reserveres på dit kort. Når du trykker SLUK, trækkes kun den tid, du har brugt." + minimumNote("Der trækkes dog mindst")),
+        line("Saunaen tændes med det samme. Tid, du har brugt, kan ikke fortrydes."),
+        s.min_age ? line("Du skal være mindst " + s.min_age + " år og følge reglerne ved saunaen.") : line("Du skal følge reglerne ved saunaen."),
+        line("Virker saunaen ikke, så ring til " + s.phone + ", så får du pengene tilbage for den tid.")),
+      h("div", { class: "card" }, h("h2", {}, "Dine oplysninger"),
+        line("Vi gemmer tidspunkt, brugstid, temperatur, pris og betalingens nummer for de seneste " + s.history + " brug."),
+        line("Din internetadresse bruges kun til at undgå misbrug og bliver ikke gemt."),
+        line("Betalingen sker hos Stripe. Vi får aldrig dit fulde kortnummer."),
+        line("Spørgsmål eller klage: " + s.email + ". Du kan også klage til Datatilsynet på datatilsynet.dk.")),
+      h("button", { class: "primary", onclick: () => { view = "duration"; show(back); } }, "Tilbage")
+    ));
+  }
+
+  function receipt() {
+    const s = cfg.seller;
+    if (!s || !session.started_at || !(session.amount_minor > 0)) return null;
+    const at = (t) => new Date(t * 1000);
+    const day = at(session.started_at).toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" });
+    const time = (t) => at(t).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" });
+    const line = (text) => h("p", { class: "small" }, text);
+    return [
+      line(day + " kl. " + time(session.started_at) + (session.stopped_at ? " til " + time(session.stopped_at) : "")),
+      s.vat ? line("Heraf moms " + money(Math.round(session.amount_minor / 5))) : null,   // 25 % on top = a fifth of the total
+      line(s.name + (s.cvr ? " · CVR " + s.cvr : "")),
+      line("Betaling nr. " + session.reference + " · " + s.email),
+    ];
   }
 
   async function createSession() {
@@ -390,7 +432,9 @@
           h("p", {}, u + " · " + session.minutes_used + " min"),
           h("div", { class: "big" }, money(session.amount_minor)),
           h("p", { class: "small" }, session.settled ? "Trukket fra dit kort." : "Beløbet trækkes om et øjeblik."),
-          left > 0 ? h("p", { class: "small" }, "De resterende " + money(left) + " frigives på dit kort.") : null),
+          left > 0 ? h("p", { class: "small" }, "De resterende " + money(left) + " frigives på dit kort.") : null,
+          receipt()),
+        receipt() ? h("p", { class: "small" }, "Tag et skærmbillede, hvis du vil gemme kvitteringen.") : null,
       ];
     }
     show(h("div", {}, body, h("button", { class: "primary", onclick: () => home() }, "Færdig")));

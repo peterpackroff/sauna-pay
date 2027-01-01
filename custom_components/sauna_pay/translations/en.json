@@ -35,7 +35,14 @@
           "max_minutes": "Maximum time per use (minutes, at most 180)",
           "stop_on_shutdown": "Switch the heat off when Home Assistant shuts down",
           "public_url": "Address guests use (https://...)",
-          "webhook_secret": "Stripe webhook secret (optional)"
+          "webhook_secret": "Stripe webhook secret (optional)",
+          "seller_name": "Seller: name or company",
+          "seller_address": "Seller: address",
+          "seller_cvr": "Seller: CVR number (optional)",
+          "seller_email": "Seller: e-mail",
+          "seller_phone": "Seller: phone",
+          "seller_min_age": "Age limit (optional)",
+          "seller_vat_registered": "VAT registered"
         },
         "data_description": {
           "price_entity": "The number is read as kr per kWh. A sensor in øre/kWh or per MWh is converted. A sensor in another currency (e.g. EUR) is not used.",
@@ -51,7 +58,9 @@
           "webhook_secret": "Makes the sauna start even if the guest closes the page right after paying, and gives up a reservation after 3 refused cards. The webhook address is /api/sauna_pay/webhook.",
           "price_addition_kwh": "For grid tariff and taxes on top of the spot price. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes.",
           "price_area": "Fetches the spot price straight from Energinet, no extra integration. DK1 = Jutland and Funen, DK2 = Zealand. Used when no sensor is picked or the sensor is unavailable.",
-          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes."
+          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes.",
+          "seller_name": "The guest page shows terms, privacy notes and a receipt once name, address, e-mail and phone are filled in. Read the texts on the guest page; they are examples, not legal advice.",
+          "seller_vat_registered": "On: the receipt shows the VAT (25 % of the price)."
         }
       },
       "reconfigure": {
@@ -110,7 +119,14 @@
           "max_minutes": "Maximum time per use (minutes, at most 180)",
           "stop_on_shutdown": "Switch the heat off when Home Assistant shuts down",
           "public_url": "Address guests use (https://...)",
-          "webhook_secret": "Stripe webhook secret (optional)"
+          "webhook_secret": "Stripe webhook secret (optional)",
+          "seller_name": "Seller: name or company",
+          "seller_address": "Seller: address",
+          "seller_cvr": "Seller: CVR number (optional)",
+          "seller_email": "Seller: e-mail",
+          "seller_phone": "Seller: phone",
+          "seller_min_age": "Age limit (optional)",
+          "seller_vat_registered": "VAT registered"
         },
         "data_description": {
           "price_entity": "The number is read as kr per kWh. A sensor in øre/kWh or per MWh is converted. A sensor in another currency (e.g. EUR) is not used.",
@@ -126,7 +142,9 @@
           "webhook_secret": "Makes the sauna start even if the guest closes the page right after paying, and gives up a reservation after 3 refused cards. The webhook address is /api/sauna_pay/webhook.",
           "price_addition_kwh": "For grid tariff and taxes on top of the spot price. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes.",
           "price_area": "Fetches the spot price straight from Energinet, no extra integration. DK1 = Jutland and Funen, DK2 = Zealand. Used when no sensor is picked or the sensor is unavailable.",
-          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes."
+          "price_vat_percent": "Spot prices exclude VAT. Enter 25 to add it. Also put on the sensor's number, unless the sensor is marked as including VAT and taxes.",
+          "seller_name": "The guest page shows terms, privacy notes and a receipt once name, address, e-mail and phone are filled in. Read the texts on the guest page; they are examples, not legal advice.",
+          "seller_vat_registered": "On: the receipt shows the VAT (25 % of the price)."
         }
       }
     },

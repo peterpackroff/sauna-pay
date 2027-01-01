@@ -38,6 +38,17 @@ CONF_INFRARED_MIN_LOAD = "infrared_min_load_percent"
 CONF_INFRARED_MAX_TEMP = "infrared_max_temperature"
 # Switch the heat off (and take payment for the minutes used) when Home Assistant shuts down.
 CONF_STOP_ON_SHUTDOWN = "stop_on_shutdown"
+# Who sells: shown on the guest page as seller, terms, privacy and receipt.
+CONF_SELLER_NAME = "seller_name"
+CONF_SELLER_ADDRESS = "seller_address"
+CONF_SELLER_CVR = "seller_cvr"
+CONF_SELLER_EMAIL = "seller_email"
+CONF_SELLER_PHONE = "seller_phone"
+CONF_SELLER_MIN_AGE = "seller_min_age"
+CONF_SELLER_VAT = "seller_vat_registered"
+# The texts appear only when all of these are filled in.
+SELLER_REQUIRED = (CONF_SELLER_NAME, CONF_SELLER_ADDRESS, CONF_SELLER_EMAIL, CONF_SELLER_PHONE)
+SELLER_TEXTS = (*SELLER_REQUIRED, CONF_SELLER_CVR)
 # Set by the switch "Åben for gæster", not by the options screen.
 CONF_GUESTS_OPEN = "guests_open"
 # Hidden, for tests only: point the Stripe client at a stand-in server.

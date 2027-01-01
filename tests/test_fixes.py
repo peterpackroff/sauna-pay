@@ -736,6 +736,33 @@ class OwnerTests(base.EntryCase):
 class WebTests(base.EntryCase):
     """Findings 23 to 27: what the guest's phone is sent, and what it may send."""
 
+    async def test_the_seller_texts_reach_the_page_only_when_all_is_filled_in(self):
+        """Finding 27."""
+        entry = await self.add_entry(seller_name="Sauna ApS", seller_address="Gaden 1")
+        page = f"http://127.0.0.1:{self.hass.http.server_port}/sauna-pay/{entry.data['access_key']}"
+        async with aiohttp.ClientSession() as web:
+            async with web.get(page) as r:
+                self.assertIn('"seller": null', await r.text())
+        self.hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                "seller_email": "a@example.com",
+                "seller_phone": "12345678",
+                "seller_vat_registered": True,
+            },
+        )
+        await self.hass.async_block_till_done()
+        async with aiohttp.ClientSession() as web:
+            async with web.get(page) as r:
+                html = await r.text()
+        self.assertIn('"name": "Sauna ApS"', html)
+        self.assertIn('"vat": true', html)
+        manager = entry.runtime_data.manager
+        manager.stripe = self.stripe
+        session = await self.start(entry)
+        self.assertEqual(manager.public(session)["reference"], session.payment_intent_id)
+
     async def test_wrong_input_is_refused_and_never_crashes(self):
         entry = await self.add_entry()
         manager = entry.runtime_data.manager

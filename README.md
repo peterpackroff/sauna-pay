@@ -45,6 +45,7 @@ What Sauna Pay does on its own:
 | Switch the heat off when Home Assistant shuts down | See *Safety* |
 | Address guests use | Your external address. With live Stripe keys the link must start with `https://` |
 | Webhook secret | Optional, recommended: the heater also starts if the guest closes the page right after paying, and a reservation is given up after 3 refused cards |
+| Seller: name, address, e-mail, phone, CVR, age limit, VAT registered | Once name, address, e-mail and phone are filled in, the guest page links to terms and privacy notes before paying and shows a receipt at the end. The texts are examples, not legal advice |
 
 **⋮ → Reconfigure** changes the Stripe keys.
 
