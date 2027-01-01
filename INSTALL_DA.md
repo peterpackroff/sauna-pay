@@ -68,6 +68,12 @@ Anden skærm:
 Ændres senere under **Configure** på integrationen.
 Gemmer du indstillingerne midt i en session, kører sessionen videre.
 
+## Sælger, vilkår og kvittering
+
+Udfyld under **Settings → Devices & services → Sauna Pay → Configure**: navn, adresse, e-mail og telefon på sælgeren, og eventuelt CVR-nummer, aldersgrænse og **Momsregistreret**.
+Når de fire første er udfyldt, viser gæstesiden et link til vilkår og regler om oplysninger før betaling, og slutsiden viser en kvittering.
+Teksterne er eksempler og ikke juridisk rådgivning: læs dem igennem, før rigtige gæster bruger siden.
+
 ## Panelet Sauna Pay (kun administratorer)
 
 Sidebaren har panelet **Sauna Pay** med historik over alle sessioner (minutter, grader, målt forbrug, betalt beløb og Stripes nummer på betalingen).

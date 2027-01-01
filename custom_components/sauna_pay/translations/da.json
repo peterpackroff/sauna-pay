@@ -35,7 +35,14 @@
           "max_minutes": "Maks. tid pr. gang (minutter, højst 180)",
           "stop_on_shutdown": "Sluk varmen, når Home Assistant lukker ned",
           "public_url": "Adresse gæsterne bruger (https://...)",
-          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)"
+          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)",
+          "seller_name": "Sælger: navn eller firma",
+          "seller_address": "Sælger: adresse",
+          "seller_cvr": "Sælger: CVR-nummer (valgfri)",
+          "seller_email": "Sælger: e-mail",
+          "seller_phone": "Sælger: telefon",
+          "seller_min_age": "Aldersgrænse (valgfri)",
+          "seller_vat_registered": "Momsregistreret"
         },
         "data_description": {
           "price_entity": "Tallet læses som kr pr. kWh. Står sensoren i øre/kWh eller pr. MWh, regnes det om. En sensor i en anden valuta (fx EUR) bruges ikke.",
@@ -51,7 +58,9 @@
           "webhook_secret": "Gør, at saunaen også starter, hvis gæsten lukker siden lige efter betaling, og at en reservation opgives efter 3 afviste kort. Webhook-adressen er /api/sauna_pay/webhook.",
           "price_addition_kwh": "Til nettarif og afgifter oven i spotprisen. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter.",
           "price_area": "Henter spotprisen direkte fra Energinet uden ekstra integration. DK1 = Jylland og Fyn, DK2 = Sjælland. Bruges, hvis der ikke er valgt en sensor, eller sensoren er utilgængelig.",
-          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter."
+          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter.",
+          "seller_name": "Gæstesiden viser vilkår, regler om oplysninger og kvittering, når navn, adresse, e-mail og telefon er udfyldt. Læs teksterne igennem på gæstesiden; de er eksempler og ikke juridisk rådgivning.",
+          "seller_vat_registered": "Slået til: kvitteringen viser momsen (25 % af prisen)."
         }
       },
       "reconfigure": {
@@ -110,7 +119,14 @@
           "max_minutes": "Maks. tid pr. gang (minutter, højst 180)",
           "stop_on_shutdown": "Sluk varmen, når Home Assistant lukker ned",
           "public_url": "Adresse gæsterne bruger (https://...)",
-          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)"
+          "webhook_secret": "Webhook-hemmelighed fra Stripe (valgfri)",
+          "seller_name": "Sælger: navn eller firma",
+          "seller_address": "Sælger: adresse",
+          "seller_cvr": "Sælger: CVR-nummer (valgfri)",
+          "seller_email": "Sælger: e-mail",
+          "seller_phone": "Sælger: telefon",
+          "seller_min_age": "Aldersgrænse (valgfri)",
+          "seller_vat_registered": "Momsregistreret"
         },
         "data_description": {
           "price_entity": "Tallet læses som kr pr. kWh. Står sensoren i øre/kWh eller pr. MWh, regnes det om. En sensor i en anden valuta (fx EUR) bruges ikke.",
@@ -126,7 +142,9 @@
           "webhook_secret": "Gør, at saunaen også starter, hvis gæsten lukker siden lige efter betaling, og at en reservation opgives efter 3 afviste kort. Webhook-adressen er /api/sauna_pay/webhook.",
           "price_addition_kwh": "Til nettarif og afgifter oven i spotprisen. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter.",
           "price_area": "Henter spotprisen direkte fra Energinet uden ekstra integration. DK1 = Jylland og Fyn, DK2 = Sjælland. Bruges, hvis der ikke er valgt en sensor, eller sensoren er utilgængelig.",
-          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter."
+          "price_vat_percent": "Spotpriser er uden moms. Skriv 25, hvis momsen skal med. Lægges også på sensorens tal, medmindre sensoren er markeret som inkl. moms og afgifter.",
+          "seller_name": "Gæstesiden viser vilkår, regler om oplysninger og kvittering, når navn, adresse, e-mail og telefon er udfyldt. Læs teksterne igennem på gæstesiden; de er eksempler og ikke juridisk rådgivning.",
+          "seller_vat_registered": "Slået til: kvitteringen viser momsen (25 % af prisen)."
         }
       }
     },

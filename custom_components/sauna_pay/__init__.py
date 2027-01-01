@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import logging
 from pathlib import Path
@@ -34,6 +35,13 @@ from .const import (
     CONF_PUBLIC_URL,
     CONF_PUBLISHABLE_KEY,
     CONF_SECRET_KEY,
+    CONF_SELLER_ADDRESS,
+    CONF_SELLER_CVR,
+    CONF_SELLER_EMAIL,
+    CONF_SELLER_MIN_AGE,
+    CONF_SELLER_NAME,
+    CONF_SELLER_PHONE,
+    CONF_SELLER_VAT,
     CONF_SENSOR_PRICE_FINAL,
     CONF_STOP_ON_SHUTDOWN,
     CONF_STRIPE_API,
@@ -43,12 +51,15 @@ from .const import (
     DEFAULT_MAX_MINUTES,
     DEFAULT_MIN_LOAD,
     DOMAIN,
+    HISTORY_LIMIT,
     SERVICE_SHOW_LINK,
     SERVICE_STOP,
     SIGNAL_UPDATE,
     STRIPE_API,
     MAX_MINUTES_LIMIT,
     OFF_MEANS_STOPPED,
+    SELLER_REQUIRED,
+    SELLER_TEXTS,
     UNIT_ENERGY_KEYS,
     UNIT_ENTITY_KEYS,
     UNIT_LABELS,
@@ -88,6 +99,26 @@ class SaunaPayRuntime:
     # The settings as they were when this was set up, without the two that are applied
     # at once (the guest link and "open for guests"): a change to the rest means a reload.
     settings: tuple[dict[str, Any], dict[str, Any]]
+    # Who sells, for the guest page; None until the owner has filled it in.
+    seller: dict[str, Any] | None = None
+
+
+def seller_info(options: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The seller as the guest page shows it, or None while something needed is missing."""
+    texts = {key: str(options.get(key) or "").strip() for key in SELLER_TEXTS}
+    if not all(texts[key] for key in SELLER_REQUIRED):
+        return None
+    age = options.get(CONF_SELLER_MIN_AGE)
+    return {
+        "name": texts[CONF_SELLER_NAME],
+        "address": texts[CONF_SELLER_ADDRESS],
+        "cvr": texts[CONF_SELLER_CVR],
+        "email": texts[CONF_SELLER_EMAIL],
+        "phone": texts[CONF_SELLER_PHONE],
+        "min_age": int(age) if age else None,
+        "vat": bool(options.get(CONF_SELLER_VAT)),
+        "history": HISTORY_LIMIT,
+    }
 
 
 def build_units(options: dict) -> dict[str, UnitConfig]:
@@ -224,6 +255,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         limiter=RateLimiter(240, 60),
         create_limiter=RateLimiter(20, 3600),
         settings=_settings(entry),
+        seller=seller_info(entry.options),
     )
     await manager.async_setup()
     entry.runtime_data = runtime

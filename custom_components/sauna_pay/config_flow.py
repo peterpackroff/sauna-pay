@@ -38,6 +38,13 @@ from .const import (
     CONF_SAUNA_POWER,
     CONF_SAUNA_TEMP_ENTITY,
     CONF_SECRET_KEY,
+    CONF_SELLER_ADDRESS,
+    CONF_SELLER_CVR,
+    CONF_SELLER_EMAIL,
+    CONF_SELLER_MIN_AGE,
+    CONF_SELLER_NAME,
+    CONF_SELLER_PHONE,
+    CONF_SELLER_VAT,
     CONF_SENSOR_PRICE_FINAL,
     CONF_STOP_ON_SHUTDOWN,
     CONF_STRIPE_API,
@@ -50,6 +57,7 @@ from .const import (
     MIN_MAX_MINUTES,
     OFF_MEANS_STOPPED,
     PRICE_AREAS,
+    SELLER_TEXTS,
     STATUS_ACTIVE,
     STATUS_PENDING,
     STORAGE_KEY,
@@ -86,6 +94,9 @@ UNIT_FIELDS = (
     CONF_STOP_ON_SHUTDOWN,
     CONF_PUBLIC_URL,
     CONF_WEBHOOK_SECRET,
+    *SELLER_TEXTS,
+    CONF_SELLER_MIN_AGE,
+    CONF_SELLER_VAT,
 )
 
 
@@ -152,6 +163,13 @@ UNITS_SCHEMA = vol.Schema(
         vol.Optional(CONF_STOP_ON_SHUTDOWN, default=False): selector.BooleanSelector(),
         vol.Optional(CONF_PUBLIC_URL): _text(),
         vol.Optional(CONF_WEBHOOK_SECRET): _text(True),
+        vol.Optional(CONF_SELLER_NAME): _text(),
+        vol.Optional(CONF_SELLER_ADDRESS): _text(),
+        vol.Optional(CONF_SELLER_CVR): _text(),
+        vol.Optional(CONF_SELLER_EMAIL): _text(),
+        vol.Optional(CONF_SELLER_PHONE): _text(),
+        vol.Optional(CONF_SELLER_MIN_AGE): _number(1, 99, 1, "år"),
+        vol.Optional(CONF_SELLER_VAT, default=False): selector.BooleanSelector(),
     }
 )
 
@@ -244,7 +262,7 @@ async def _other_account(hass: HomeAssistant, entry: ConfigEntry, secret: str) -
 
 def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in user_input.items() if v not in (None, "")}
-    for key in (CONF_PUBLIC_URL, CONF_WEBHOOK_SECRET):
+    for key in (CONF_PUBLIC_URL, CONF_WEBHOOK_SECRET, *SELLER_TEXTS):
         if key in out:
             out[key] = out[key].strip()
     out[CONF_MAX_MINUTES] = int(out.get(CONF_MAX_MINUTES, DEFAULT_MAX_MINUTES))
